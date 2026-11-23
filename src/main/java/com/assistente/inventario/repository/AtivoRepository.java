@@ -20,6 +20,8 @@ public interface AtivoRepository extends JpaRepository<Ativo, Long> {
 
   List<Ativo> findByColaboradorMatricula(String matricula);
 
+  boolean existsByColaboradorId(Long colaboradorId);
+
   List<Ativo> findByTipoEquipamento(TipoEquipamento tipoEquipamento);
 
   @Query(

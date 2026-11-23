@@ -7,9 +7,7 @@ import java.util.List;
 
 public record CadastroLoteRequest(
         String matricula,
-        String nome,
-        String cargo,
-        String setor,
+        String setorAtivo,
         TipoEquipamento tipoEquipamento,
         List<MultipartFile> fotos
 ) {}

@@ -13,4 +13,5 @@ public interface ColaboradorRepository extends JpaRepository<Colaborador, Long> 
     boolean existsByMatricula(String matricula);
     List<Colaborador> findByNomeContainingIgnoreCase(String nome);
     List<Colaborador> findBySetorIgnoreCase(String setor);
+    Optional<Colaborador> findByNomeIgnoreCase(String nome);
 }

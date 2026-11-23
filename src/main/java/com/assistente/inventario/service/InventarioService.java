@@ -1,19 +1,23 @@
 package com.assistente.inventario.service;
 
 import com.assistente.inventario.dto.*;
+import com.assistente.inventario.errors.RecursoNaoEncontradoException;
 import com.assistente.inventario.model.Ativo;
 import com.assistente.inventario.model.Colaborador;
 import com.assistente.inventario.model.RegistroInventario;
+import com.assistente.inventario.model.Setor;
 import com.assistente.inventario.model.enums.TipoEquipamento;
 import com.assistente.inventario.repository.AtivoRepository;
 import com.assistente.inventario.repository.ColaboradorRepository;
 import com.assistente.inventario.repository.RegistroInventarioRepository;
+import com.assistente.inventario.repository.SetorRepository;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
@@ -32,6 +36,7 @@ public class InventarioService {
   private final ColaboradorRepository colaboradorRepository;
   private final AtivoRepository ativoRepository;
   private final RegistroInventarioRepository registroInventarioRepository;
+  private final SetorRepository setorRepository;
   private final GeminiVisionService geminiVisionService;
   private final FotoStorageService fotoStorageService;
 
@@ -40,6 +45,9 @@ public class InventarioService {
     if (request.fotos() == null || request.fotos().isEmpty()) {
       throw new IllegalArgumentException("É necessário enviar pelo menos uma foto do ativo.");
     }
+
+    // Valida a matrícula antes da chamada à IA, para não gastar requisições com cadastro inválido
+    Colaborador colaborador = buscarColaborador(request.matricula());
 
     // Extração visual multimodal com IA (1 ou mais fotos)
     DadosExtraidosFotoDto dadosIa =
@@ -58,27 +66,6 @@ public class InventarioService {
       tipoFinal = TipoEquipamento.OUTRO;
     }
 
-    // Buscar ou atualizar colaborador
-    Colaborador colaborador =
-        colaboradorRepository
-            .findByMatricula(request.matricula())
-            .map(
-                existente -> {
-                  existente.setNome(request.nome());
-                  existente.setCargo(request.cargo());
-                  existente.setSetor(request.setor());
-                  return colaboradorRepository.save(existente);
-                })
-            .orElseGet(
-                () ->
-                    colaboradorRepository.save(
-                        Colaborador.builder()
-                            .matricula(request.matricula())
-                            .nome(request.nome())
-                            .cargo(request.cargo())
-                            .setor(request.setor())
-                            .build()));
-
     String patrimonio = dadosIa.patrimonio() != null ? dadosIa.patrimonio().trim() : null;
     String serviceTagSerial = dadosIa.serviceTagSerial() != null ? dadosIa.serviceTagSerial().trim().toUpperCase() : null;
     String imei1 = dadosIa.imei1() != null ? dadosIa.imei1().trim() : null;
@@ -86,7 +73,14 @@ public class InventarioService {
         ativoRepository.buscarExistente(patrimonio, serviceTagSerial, imei1);
 
     Ativo ativo = ativoExistente.orElseGet(Ativo::new);
+    boolean ativoNovo = ativoExistente.isEmpty();
     ativo.setColaborador(colaborador);
+    // Setor pertence ao ativo: só altera se informado; em ativo novo, usa o setor do colaborador como padrão
+    if (StringUtils.hasText(request.setorAtivo())) {
+      ativo.setSetor(obterOuCriarSetor(request.setorAtivo()));
+    } else if (ativoNovo && StringUtils.hasText(colaborador.getSetor())) {
+      ativo.setSetor(obterOuCriarSetor(colaborador.getSetor()));
+    }
     ativo.setTipoEquipamento(tipoFinal);
     ativo.setFabricante(dadosIa.fabricante());
     ativo.setModelo(dadosIa.modelo());
@@ -136,6 +130,7 @@ public class InventarioService {
         colaborador.getNome(),
         colaborador.getCargo(),
         colaborador.getSetor(),
+        ativoSalvo.getSetor() != null ? ativoSalvo.getSetor().getNome() : null,
         ativoSalvo.getTipoEquipamento().name(),
         ativoSalvo.getFabricante(),
         ativoSalvo.getModelo(),
@@ -153,11 +148,36 @@ public class InventarioService {
         LocalDateTime.now());
   }
 
+  private Colaborador buscarColaborador(String matricula) {
+    if (!StringUtils.hasText(matricula)) {
+      throw new IllegalArgumentException("A matrícula do colaborador é obrigatória.");
+    }
+    String matriculaNormalizada = matricula.trim();
+    return colaboradorRepository
+        .findByMatricula(matriculaNormalizada)
+        .orElseThrow(
+            () ->
+                new RecursoNaoEncontradoException(
+                    "Colaborador não encontrado para a matrícula "
+                        + matriculaNormalizada
+                        + ". Cadastre o colaborador antes de vincular ativos."));
+  }
+
+  private Setor obterOuCriarSetor(String nome) {
+    String nomeNormalizado = nome.trim();
+    return setorRepository
+        .findByNomeIgnoreCase(nomeNormalizado)
+        .orElseGet(() -> setorRepository.save(Setor.builder().nome(nomeNormalizado).build()));
+  }
+
   public ProcessarLoteResponse processarLote(CadastroLoteRequest request) {
     List<ItemLoteResultado> resultados = new ArrayList<>();
     if (request.fotos() == null || request.fotos().isEmpty()) {
       return new ProcessarLoteResponse(0, 0, 0, resultados);
     }
+
+    // Matrícula inexistente invalida o lote inteiro (404), em vez de gerar uma falha por foto
+    buscarColaborador(request.matricula());
 
     for (MultipartFile foto : request.fotos()) {
       if (foto == null || foto.isEmpty()) {
@@ -169,9 +189,7 @@ public class InventarioService {
         CadastroItemRequest itemRequest =
             new CadastroItemRequest(
                 request.matricula(),
-                request.nome(),
-                request.cargo(),
-                request.setor(),
+                request.setorAtivo(),
                 request.tipoEquipamento(),
                 List.of(foto));
         ItemInventarioResponse payload = processarItem(itemRequest);
@@ -265,8 +283,8 @@ public class InventarioService {
                     : "");
         row.createCell(3)
             .setCellValue(
-                colaborador != null && colaborador.getSetor() != null
-                    ? colaborador.getSetor()
+                ativo.getSetor() != null && ativo.getSetor().getNome() != null
+                    ? ativo.getSetor().getNome()
                     : "");
         row.createCell(4)
             .setCellValue(

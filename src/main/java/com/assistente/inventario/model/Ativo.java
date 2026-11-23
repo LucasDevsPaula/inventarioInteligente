@@ -23,6 +23,10 @@ public class Ativo {
   @JoinColumn(name = "colaborador_id")
   private Colaborador colaborador;
 
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "setor_id")
+  private Setor setor;
+
   @Enumerated(EnumType.STRING)
   @Column(name = "tipo_equipamento", nullable = false, length = 50)
   private TipoEquipamento tipoEquipamento;
