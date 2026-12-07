@@ -63,6 +63,9 @@ public class Ativo {
   @Column(length = 100)
   private String processador;
 
+  @Column(length = 500)
+  private String observacao;
+
   @Column(length = 30)
   private String status;
 
