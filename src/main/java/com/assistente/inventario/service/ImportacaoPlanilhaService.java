@@ -108,14 +108,15 @@ public class ImportacaoPlanilhaService {
     String imeiChave = chaveTexto(linha.get("IMEI 1 CELULAR"));
     boolean semIdentificador = patChave == null && serialChave == null && imeiChave == null;
 
-    // Sem identificador, a chave é o número OBS da linha: reimportar a mesma planilha reconhece as linhas
-    int obsNumero = semIdentificador ? ++ctx.sequenciaSemIdentificador : 0;
-    String obsChave = semIdentificador ? "OBS: " + obsNumero : null;
+    // Sem identificador, o service tag recebe EQUIPAMENTO_SEM_ID_n (n pela ordem da linha),
+    // o que também permite reconhecer a linha numa reimportação
+    String idSemId = null;
+    if (semIdentificador) {
+      idSemId = "EQUIPAMENTO_SEM_ID_" + ++ctx.sequenciaSemIdentificador;
+      serialChave = idSemId;
+    }
 
-    Ativo existente =
-        semIdentificador
-            ? indices.encontrarObs(obsChave)
-            : indices.encontrar(patChave, serialChave, imeiChave);
+    Ativo existente = indices.encontrar(patChave, serialChave, imeiChave);
     if (existente != null) {
       String motivo = indices.daPlanilha(existente) ? "repetido na planilha" : "já existe no ciclo";
       return new LinhaImportacao(linha.numero(), "JA_EXISTE", motivo, existente.getId());
@@ -124,12 +125,11 @@ public class ImportacaoPlanilhaService {
     Colaborador colaborador = resolverColaborador(linha, matricula, ctx);
     Setor setor = resolverSetor(linha.get("SETOR"), ctx.simular);
 
-    String observacao = linha.get("OBSERVAÇÃO").isEmpty() ? null : linha.get("OBSERVAÇÃO");
-    String mensagem = null;
-    if (semIdentificador) {
-      observacao = obsChave + (observacao == null ? "" : " - " + observacao);
-      mensagem = "Sem patrimônio, serial ou IMEI: marcado como OBS " + obsNumero;
-    }
+    String observacao = vazioParaNulo(linha.get("OBSERVAÇÃO"));
+    String mensagem =
+        semIdentificador
+            ? "Sem patrimônio, serial ou IMEI: service tag " + idSemId
+            : null;
 
     Ativo ativo =
         Ativo.builder()
@@ -140,7 +140,7 @@ public class ImportacaoPlanilhaService {
             .fabricante(vazioParaNulo(linha.get("FABRICANTE")))
             .modelo(vazioParaNulo(linha.get("MODELO")))
             .patrimonio(patChave == null ? null : gravarPatrimonio(patraw))
-            .serviceTagSerial(vazioParaNulo(linha.get("SERVICE TAG / S/N").toUpperCase()))
+            .serviceTagSerial(semIdentificador ? idSemId : vazioParaNulo(linha.get("SERVICE TAG / S/N").toUpperCase()))
             .imei1(vazioParaNulo(linha.get("IMEI 1 CELULAR")))
             .numeroSerie(vazioParaNulo(linha.get("NÚMERO DE SÉRIE")))
             .macAddress(vazioParaNulo(linha.get("MAC ADDRESS")))
@@ -154,7 +154,7 @@ public class ImportacaoPlanilhaService {
     if (!ctx.simular) {
       ativo = ativoRepository.save(ativo);
     }
-    indices.adicionar(ativo, patChave, serialChave, imeiChave, obsChave);
+    indices.adicionar(ativo, patChave, serialChave, imeiChave);
     return new LinhaImportacao(
         linha.numero(), "CRIADO", mensagem, ctx.simular ? null : ativo.getId());
   }
@@ -259,15 +259,6 @@ public class ImportacaoPlanilhaService {
     return valor.trim().toUpperCase();
   }
 
-  // "OBS: 3 - PC BAUMER" -> "OBS: 3"
-  static String chaveObs(String observacao) {
-    if (observacao == null || !observacao.startsWith("OBS: ")) {
-      return null;
-    }
-    int fim = observacao.indexOf(" - ");
-    return fim < 0 ? observacao : observacao.substring(0, fim);
-  }
-
   private static String vazioParaNulo(String valor) {
     return valor == null || valor.isBlank() ? null : valor.trim();
   }
@@ -341,7 +332,6 @@ public class ImportacaoPlanilhaService {
     private final Map<String, Ativo> porPatrimonio = new HashMap<>();
     private final Map<String, Ativo> porSerial = new HashMap<>();
     private final Map<String, Ativo> porImei = new HashMap<>();
-    private final Map<String, Ativo> porObs = new HashMap<>();
     private final Set<Ativo> daPlanilha = new HashSet<>();
 
     static Indices de(List<Ativo> ativos) {
@@ -350,8 +340,7 @@ public class ImportacaoPlanilhaService {
         idx.indexar(a,
             a.getPatrimonio() == null ? null : chavePatrimonio(a.getPatrimonio()),
             chaveTexto(a.getServiceTagSerial()),
-            chaveTexto(a.getImei1()),
-            chaveObs(a.getObservacao()));
+            chaveTexto(a.getImei1()));
       }
       return idx;
     }
@@ -363,24 +352,19 @@ public class ImportacaoPlanilhaService {
       return a;
     }
 
-    Ativo encontrarObs(String obsChave) {
-      return porObs.get(obsChave);
-    }
-
     boolean daPlanilha(Ativo a) {
       return daPlanilha.contains(a);
     }
 
-    void adicionar(Ativo a, String patChave, String serialChave, String imeiChave, String obsChave) {
-      indexar(a, patChave, serialChave, imeiChave, obsChave);
+    void adicionar(Ativo a, String patChave, String serialChave, String imeiChave) {
+      indexar(a, patChave, serialChave, imeiChave);
       daPlanilha.add(a);
     }
 
-    private void indexar(Ativo a, String patChave, String serialChave, String imeiChave, String obsChave) {
+    private void indexar(Ativo a, String patChave, String serialChave, String imeiChave) {
       if (patChave != null) porPatrimonio.putIfAbsent(patChave, a);
       if (serialChave != null) porSerial.putIfAbsent(serialChave, a);
       if (imeiChave != null) porImei.putIfAbsent(imeiChave, a);
-      if (obsChave != null) porObs.putIfAbsent(obsChave, a);
     }
   }
 }

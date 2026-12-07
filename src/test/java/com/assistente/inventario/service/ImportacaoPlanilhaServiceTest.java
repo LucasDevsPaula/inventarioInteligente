@@ -88,7 +88,7 @@ class ImportacaoPlanilhaServiceTest {
   }
 
   @Test
-  void linhasSemIdentificadorRecebemObsSequencialEPreservamObservacao() throws Exception {
+  void linhasSemIdentificadorRecebemServiceTagSequencial() throws Exception {
     ImportacaoResponse resp = service.importar(arquivo(
         linha("MATRÍCULA", "7", "EQUIPAMENTO", "CELULAR", "MODELO", "A"),
         linha("MATRÍCULA", "7", "EQUIPAMENTO", "CELULAR", "MODELO", "B", "OBSERVAÇÃO", "PC BAUMER")), 2L, false);
@@ -96,17 +96,20 @@ class ImportacaoPlanilhaServiceTest {
     assertThat(resp.criados()).isEqualTo(2);
     ArgumentCaptor<Ativo> captor = ArgumentCaptor.forClass(Ativo.class);
     verify(ativoRepository, times(2)).save(captor.capture());
-    assertThat(captor.getAllValues().get(0).getObservacao()).isEqualTo("OBS: 1");
-    assertThat(captor.getAllValues().get(1).getObservacao()).isEqualTo("OBS: 2 - PC BAUMER");
+    assertThat(captor.getAllValues().get(0).getServiceTagSerial()).isEqualTo("EQUIPAMENTO_SEM_ID_1");
+    assertThat(captor.getAllValues().get(1).getServiceTagSerial()).isEqualTo("EQUIPAMENTO_SEM_ID_2");
+    assertThat(captor.getAllValues().get(0).getObservacao()).isNull();
+    assertThat(captor.getAllValues().get(1).getObservacao()).isEqualTo("PC BAUMER");
+    assertThat(resp.linhas().get(0).mensagem()).contains("EQUIPAMENTO_SEM_ID_1");
   }
 
   @Test
   void reimportarPlanilhaComLinhasSemIdentificadorNaoDuplica() throws Exception {
-    Ativo jaSalvo = Ativo.builder().id(50L).observacao("OBS: 1 - PC BAUMER").build();
+    Ativo jaSalvo = Ativo.builder().id(50L).serviceTagSerial("EQUIPAMENTO_SEM_ID_1").build();
     when(ativoRepository.findByCicloId(2L)).thenReturn(new ArrayList<>(List.of(jaSalvo)));
 
     ImportacaoResponse resp = service.importar(arquivo(
-        linha("MATRÍCULA", "7", "EQUIPAMENTO", "CELULAR", "MODELO", "A", "OBSERVAÇÃO", "PC BAUMER"),
+        linha("MATRÍCULA", "7", "EQUIPAMENTO", "CELULAR", "MODELO", "A"),
         linha("MATRÍCULA", "7", "EQUIPAMENTO", "CELULAR", "MODELO", "B")), 2L, false);
 
     assertThat(resp.jaExistem()).isEqualTo(1);
@@ -114,7 +117,7 @@ class ImportacaoPlanilhaServiceTest {
     assertThat(resp.criados()).isEqualTo(1);
     ArgumentCaptor<Ativo> captor = ArgumentCaptor.forClass(Ativo.class);
     verify(ativoRepository).save(captor.capture());
-    assertThat(captor.getValue().getObservacao()).isEqualTo("OBS: 2");
+    assertThat(captor.getValue().getServiceTagSerial()).isEqualTo("EQUIPAMENTO_SEM_ID_2");
   }
 
   @Test
