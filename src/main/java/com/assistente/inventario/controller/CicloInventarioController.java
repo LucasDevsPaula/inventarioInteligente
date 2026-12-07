@@ -1,5 +1,6 @@
 package com.assistente.inventario.controller;
 
+import com.assistente.inventario.dto.AtivoCicloResponse;
 import com.assistente.inventario.dto.CicloInventarioResponse;
 import com.assistente.inventario.dto.CriarCicloRequest;
 import com.assistente.inventario.model.CicloInventario;
@@ -35,6 +36,13 @@ public class CicloInventarioController {
   @GetMapping
   public ResponseEntity<List<CicloInventarioResponse>> listar() {
     return ResponseEntity.ok(cicloService.listar());
+  }
+
+  // Ex.: GET /api/inventario/ciclos/1/ativos?temFoto=false  (ativos sem foto no ciclo 1)
+  @GetMapping("/{id}/ativos")
+  public ResponseEntity<List<AtivoCicloResponse>> listarAtivos(
+      @PathVariable Long id, @RequestParam(required = false) Boolean temFoto) {
+    return ResponseEntity.ok(cicloService.listarAtivos(id, temFoto));
   }
 
   @GetMapping("/{id}/exportar-excel")

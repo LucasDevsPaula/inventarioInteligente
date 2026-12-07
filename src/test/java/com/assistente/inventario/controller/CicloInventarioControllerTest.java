@@ -1,6 +1,7 @@
 package com.assistente.inventario.controller;
 
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -8,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.assistente.inventario.dto.AtivoCicloResponse;
 import com.assistente.inventario.dto.CicloInventarioResponse;
 import com.assistente.inventario.errors.RecursoNaoEncontradoException;
 import com.assistente.inventario.model.CicloInventario;
@@ -71,5 +73,19 @@ class CicloInventarioControllerTest {
     mvc.perform(get("/api/inventario/ciclos/99/exportar-excel"))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.status").value(404));
+  }
+
+  @Test
+  void listarAtivosComFiltroTemFotoFalse() throws Exception {
+    when(cicloService.listarAtivos(1L, false))
+        .thenReturn(
+            List.of(
+                new AtivoCicloResponse(
+                    2L, "MONITOR", null, null, "P2", null, "100", "Ana", "Estoque", false)));
+
+    mvc.perform(get("/api/inventario/ciclos/1/ativos").param("temFoto", "false"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].ativoId").value(2))
+        .andExpect(jsonPath("$[0].temFoto").value(false));
   }
 }

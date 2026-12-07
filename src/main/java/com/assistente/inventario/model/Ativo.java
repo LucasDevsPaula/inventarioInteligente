@@ -69,6 +69,10 @@ public class Ativo {
   @Column(name = "data_atualizacao")
   private LocalDateTime dataAtualizacao;
 
+  // Boolean (não primitivo) para o ddl-auto:update aceitar as linhas antigas; o runner preenche
+  @Column(name = "tem_foto")
+  private Boolean temFoto;
+
   @OneToMany(mappedBy = "ativo", cascade = CascadeType.ALL, orphanRemoval = true)
   private List<RegistroInventario> fotos;
 

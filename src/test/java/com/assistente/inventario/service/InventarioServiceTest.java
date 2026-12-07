@@ -152,4 +152,17 @@ class InventarioServiceTest {
   private CadastroItemRequest requisicao() {
     return new CadastroItemRequest("100", null, TipoEquipamento.NOTEBOOK, List.of(foto));
   }
+
+  @Test
+  void fotoSalvaMarcaAtivoComTemFoto() throws Exception {
+    stubCicloEIa();
+    when(ativoRepository.buscarExistentes(2L, "P1", null, null)).thenReturn(List.of());
+    when(ativoRepository.save(any(Ativo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    service.processarItem(requisicao());
+
+    ArgumentCaptor<Ativo> captor = ArgumentCaptor.forClass(Ativo.class);
+    verify(ativoRepository).save(captor.capture());
+    assertThat(captor.getValue().getTemFoto()).isTrue();
+  }
 }

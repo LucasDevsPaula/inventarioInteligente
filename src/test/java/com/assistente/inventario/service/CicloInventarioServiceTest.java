@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import com.assistente.inventario.dto.AtivoCicloResponse;
 import com.assistente.inventario.dto.CicloInventarioResponse;
 import com.assistente.inventario.errors.RecursoNaoEncontradoException;
+import com.assistente.inventario.model.Ativo;
 import com.assistente.inventario.model.CicloInventario;
 import com.assistente.inventario.repository.AtivoRepository;
 import com.assistente.inventario.repository.CicloInventarioRepository;
@@ -83,6 +85,40 @@ class CicloInventarioServiceTest {
     when(cicloRepository.findTopByOrderByIdDesc()).thenReturn(Optional.empty());
 
     assertThatThrownBy(() -> service.buscarAtual())
+        .isInstanceOf(RecursoNaoEncontradoException.class);
+  }
+
+  @Test
+  void listarAtivosComFiltroTemFotoFalseTrazSoOsSemFoto() {
+    CicloInventario ciclo = CicloInventario.builder().id(1L).nome("Ciclo 1").build();
+    Ativo comFoto = Ativo.builder().id(1L).temFoto(true).build();
+    Ativo semFoto = Ativo.builder().id(2L).temFoto(false).build();
+    Ativo semValor = Ativo.builder().id(3L).build();
+    when(cicloRepository.findById(1L)).thenReturn(Optional.of(ciclo));
+    when(ativoRepository.findByCicloId(1L)).thenReturn(List.of(comFoto, semFoto, semValor));
+
+    List<AtivoCicloResponse> resp = service.listarAtivos(1L, false);
+
+    assertThat(resp).extracting(AtivoCicloResponse::ativoId).containsExactly(2L, 3L);
+    assertThat(resp).noneMatch(AtivoCicloResponse::temFoto);
+  }
+
+  @Test
+  void listarAtivosSemFiltroTrazTodos() {
+    CicloInventario ciclo = CicloInventario.builder().id(1L).nome("Ciclo 1").build();
+    when(cicloRepository.findById(1L)).thenReturn(Optional.of(ciclo));
+    when(ativoRepository.findByCicloId(1L))
+        .thenReturn(List.of(Ativo.builder().id(1L).temFoto(true).build(),
+            Ativo.builder().id(2L).temFoto(false).build()));
+
+    assertThat(service.listarAtivos(1L, null)).hasSize(2);
+  }
+
+  @Test
+  void listarAtivosDeCicloInexistenteRetorna404() {
+    when(cicloRepository.findById(99L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.listarAtivos(99L, false))
         .isInstanceOf(RecursoNaoEncontradoException.class);
   }
 }

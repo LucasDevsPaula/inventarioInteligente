@@ -8,6 +8,7 @@ import com.assistente.inventario.model.Ativo;
 import com.assistente.inventario.model.CicloInventario;
 import com.assistente.inventario.repository.AtivoRepository;
 import com.assistente.inventario.repository.CicloInventarioRepository;
+import com.assistente.inventario.repository.RegistroInventarioRepository;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +23,7 @@ class CicloInicialInicializadorTest {
 
   @Mock private CicloInventarioRepository cicloRepository;
   @Mock private AtivoRepository ativoRepository;
+  @Mock private RegistroInventarioRepository registroRepository;
   @InjectMocks private CicloInicialInicializador inicializador;
 
   @Test
@@ -60,5 +62,29 @@ class CicloInicialInicializadorTest {
     inicializador.inicializar();
 
     verify(cicloRepository, never()).save(any());
+  }
+
+  @Test
+  void preencheTemFotoPelosRegistrosExistentes() {
+    Ativo comFoto = Ativo.builder().id(1L).build();
+    Ativo semFoto = Ativo.builder().id(2L).build();
+    when(cicloRepository.count()).thenReturn(1L);
+    when(ativoRepository.findByTemFotoIsNull()).thenReturn(List.of(comFoto, semFoto));
+    when(registroRepository.findAtivoIdsComRegistro()).thenReturn(List.of(1L));
+
+    inicializador.inicializar();
+
+    assertThat(comFoto.getTemFoto()).isTrue();
+    assertThat(semFoto.getTemFoto()).isFalse();
+  }
+
+  @Test
+  void backfillNaoAlteraAtivosQueJaTemValor() {
+    when(cicloRepository.count()).thenReturn(1L);
+    when(ativoRepository.findByTemFotoIsNull()).thenReturn(List.of());
+
+    inicializador.inicializar();
+
+    verify(registroRepository, never()).findAtivoIdsComRegistro();
   }
 }

@@ -133,6 +133,10 @@ public class InventarioService {
       registroInventarioRepository.save(registro);
     }
 
+    if (!caminhosSalvos.isEmpty()) {
+      ativoSalvo.setTemFoto(true);
+    }
+
     return new ItemInventarioResponse(
         ativoSalvo.getId(),
         colaborador.getMatricula(),

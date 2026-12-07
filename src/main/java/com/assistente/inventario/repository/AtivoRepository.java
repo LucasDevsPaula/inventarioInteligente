@@ -26,6 +26,8 @@ public interface AtivoRepository extends JpaRepository<Ativo, Long> {
 
   List<Ativo> findByCicloId(Long cicloId);
 
+  List<Ativo> findByTemFotoIsNull();
+
   long countByCicloId(Long cicloId);
 
   @Query(
