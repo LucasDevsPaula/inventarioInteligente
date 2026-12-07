@@ -3,11 +3,13 @@ package com.assistente.inventario.service;
 import com.assistente.inventario.dto.*;
 import com.assistente.inventario.errors.RecursoNaoEncontradoException;
 import com.assistente.inventario.model.Ativo;
+import com.assistente.inventario.model.CicloInventario;
 import com.assistente.inventario.model.Colaborador;
 import com.assistente.inventario.model.RegistroInventario;
 import com.assistente.inventario.model.Setor;
 import com.assistente.inventario.model.enums.TipoEquipamento;
 import com.assistente.inventario.repository.AtivoRepository;
+import com.assistente.inventario.repository.CicloInventarioRepository;
 import com.assistente.inventario.repository.ColaboradorRepository;
 import com.assistente.inventario.repository.RegistroInventarioRepository;
 import com.assistente.inventario.repository.SetorRepository;
@@ -39,12 +41,16 @@ public class InventarioService {
   private final SetorRepository setorRepository;
   private final GeminiVisionService geminiVisionService;
   private final FotoStorageService fotoStorageService;
+  private final CicloInventarioRepository cicloInventarioRepository;
 
   @Transactional
   public ItemInventarioResponse processarItem(CadastroItemRequest request) throws IOException {
     if (request.fotos() == null || request.fotos().isEmpty()) {
       throw new IllegalArgumentException("É necessário enviar pelo menos uma foto do ativo.");
     }
+
+    // Fotos entram sempre no ciclo mais recente; sem ciclo, nada é cadastrado
+    CicloInventario cicloAtual = buscarCicloAtual();
 
     // Valida a matrícula antes da chamada à IA, para não gastar requisições com cadastro inválido
     Colaborador colaborador = buscarColaborador(request.matricula());
@@ -70,11 +76,14 @@ public class InventarioService {
     String serviceTagSerial = dadosIa.serviceTagSerial() != null ? dadosIa.serviceTagSerial().trim().toUpperCase() : null;
     String imei1 = dadosIa.imei1() != null ? dadosIa.imei1().trim() : null;
     Optional<Ativo> ativoExistente =
-        ativoRepository.buscarExistente(patrimonio, serviceTagSerial, imei1);
+        ativoRepository.buscarExistentes(cicloAtual.getId(), patrimonio, serviceTagSerial, imei1)
+            .stream()
+            .findFirst();
 
     Ativo ativo = ativoExistente.orElseGet(Ativo::new);
     boolean ativoNovo = ativoExistente.isEmpty();
     ativo.setColaborador(colaborador);
+    ativo.setCiclo(cicloAtual);
     // Setor pertence ao ativo: só altera se informado; em ativo novo, usa o setor do colaborador como padrão
     if (StringUtils.hasText(request.setorAtivo())) {
       ativo.setSetor(obterOuCriarSetor(request.setorAtivo()));
@@ -148,6 +157,15 @@ public class InventarioService {
         LocalDateTime.now());
   }
 
+  private CicloInventario buscarCicloAtual() {
+    return cicloInventarioRepository
+        .findTopByOrderByIdDesc()
+        .orElseThrow(
+            () ->
+                new IllegalArgumentException(
+                    "Nenhum ciclo cadastrado. Crie um ciclo antes de enviar fotos."));
+  }
+
   private Colaborador buscarColaborador(String matricula) {
     if (!StringUtils.hasText(matricula)) {
       throw new IllegalArgumentException("A matrícula do colaborador é obrigatória.");
@@ -210,8 +228,8 @@ public class InventarioService {
     return new ProcessarLoteResponse(total, sucesso, falha, resultados);
   }
 
-  public byte[] exportarExcel() throws IOException {
-    List<Ativo> ativos = ativoRepository.findAll();
+  public byte[] exportarExcel(Long cicloId) throws IOException {
+    List<Ativo> ativos = ativoRepository.findByCicloId(cicloId);
 
     try (Workbook workbook = new XSSFWorkbook();
         ByteArrayOutputStream out = new ByteArrayOutputStream()) {

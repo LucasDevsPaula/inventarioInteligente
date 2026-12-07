@@ -27,6 +27,11 @@ public class Ativo {
   @JoinColumn(name = "setor_id")
   private Setor setor;
 
+  // Nulo só durante a migração do ciclo 1 (ver CicloInicialInicializador)
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "ciclo_id")
+  private CicloInventario ciclo;
+
   @Enumerated(EnumType.STRING)
   @Column(name = "tipo_equipamento", nullable = false, length = 50)
   private TipoEquipamento tipoEquipamento;

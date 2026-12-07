@@ -24,14 +24,21 @@ public interface AtivoRepository extends JpaRepository<Ativo, Long> {
 
   List<Ativo> findByTipoEquipamento(TipoEquipamento tipoEquipamento);
 
+  List<Ativo> findByCicloId(Long cicloId);
+
+  long countByCicloId(Long cicloId);
+
   @Query(
 """
     SELECT a FROM Ativo a
-    WHERE (:patrimonio IS NOT NULL AND a.patrimonio = :patrimonio)
+    WHERE a.ciclo.id = :cicloId
+    AND ((:patrimonio IS NOT NULL AND a.patrimonio = :patrimonio)
     OR (:serviceTagSerial IS NOT NULL AND a.serviceTagSerial = :serviceTagSerial)
-    OR (:imei1 IS NOT NULL AND a.imei1 = :imei1)
+    OR (:imei1 IS NOT NULL AND a.imei1 = :imei1))
+    ORDER BY a.id
 """)
-  Optional<Ativo> buscarExistente(
+  List<Ativo> buscarExistentes(
+      @Param("cicloId") Long cicloId,
       @Param("patrimonio") String patrimonio,
       @Param("serviceTagSerial") String serviceTagSerial,
       @Param("imei1") String imei1);
