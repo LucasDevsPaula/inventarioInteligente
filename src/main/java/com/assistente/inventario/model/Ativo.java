@@ -23,6 +23,15 @@ public class Ativo {
   @JoinColumn(name = "colaborador_id")
   private Colaborador colaborador;
 
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "setor_id")
+  private Setor setor;
+
+  // Nulo só durante a migração do ciclo 1 (ver CicloInicialInicializador)
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "ciclo_id")
+  private CicloInventario ciclo;
+
   @Enumerated(EnumType.STRING)
   @Column(name = "tipo_equipamento", nullable = false, length = 50)
   private TipoEquipamento tipoEquipamento;
@@ -59,6 +68,10 @@ public class Ativo {
 
   @Column(name = "data_atualizacao")
   private LocalDateTime dataAtualizacao;
+
+  // Boolean (não primitivo) para o ddl-auto:update aceitar as linhas antigas; o runner preenche
+  @Column(name = "tem_foto")
+  private Boolean temFoto;
 
   @OneToMany(mappedBy = "ativo", cascade = CascadeType.ALL, orphanRemoval = true)
   private List<RegistroInventario> fotos;

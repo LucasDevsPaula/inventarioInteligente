@@ -1,0 +1,168 @@
+package com.assistente.inventario.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+import com.assistente.inventario.dto.CadastroItemRequest;
+import com.assistente.inventario.dto.DadosExtraidosFotoDto;
+import com.assistente.inventario.dto.ItemInventarioResponse;
+import com.assistente.inventario.model.Ativo;
+import com.assistente.inventario.model.CicloInventario;
+import com.assistente.inventario.model.Colaborador;
+import com.assistente.inventario.model.enums.TipoEquipamento;
+import com.assistente.inventario.repository.AtivoRepository;
+import com.assistente.inventario.repository.CicloInventarioRepository;
+import com.assistente.inventario.repository.ColaboradorRepository;
+import com.assistente.inventario.repository.RegistroInventarioRepository;
+import com.assistente.inventario.repository.SetorRepository;
+import java.io.ByteArrayInputStream;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.multipart.MultipartFile;
+
+@ExtendWith(MockitoExtension.class)
+class InventarioServiceTest {
+
+  @Mock private ColaboradorRepository colaboradorRepository;
+  @Mock private AtivoRepository ativoRepository;
+  @Mock private RegistroInventarioRepository registroInventarioRepository;
+  @Mock private SetorRepository setorRepository;
+  @Mock private CicloInventarioRepository cicloInventarioRepository;
+  @Mock private GeminiVisionService geminiVisionService;
+  @Mock private FotoStorageService fotoStorageService;
+  @InjectMocks private InventarioService service;
+
+  private Colaborador ana;
+  private CicloInventario ciclo2;
+  private DadosExtraidosFotoDto dadosIa;
+  private MultipartFile foto;
+
+  @BeforeEach
+  void setUp() {
+    ana = Colaborador.builder().id(1L).matricula("100").nome("Ana").cargo("Analista").build();
+    ciclo2 = CicloInventario.builder().id(2L).nome("Ciclo 2").build();
+    dadosIa =
+        new DadosExtraidosFotoDto(
+            "NOTEBOOK", "Dell", "Latitude", "P1", null, null, null, null, null, null, null);
+    foto = mock(MultipartFile.class);
+  }
+
+  @Test
+  void fotoSemCicloCadastradoEhRecusadaSemChamarIa() {
+    when(cicloInventarioRepository.findTopByOrderByIdDesc()).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.processarItem(requisicao()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Crie um ciclo");
+    verifyNoInteractions(geminiVisionService, ativoRepository);
+  }
+
+  @Test
+  void buscaDeAtivoExisteSoDentroDoCicloMaisRecente() throws Exception {
+    stubCicloEIa();
+    when(ativoRepository.buscarExistentes(2L, "P1", null, null)).thenReturn(List.of());
+    when(ativoRepository.save(any(Ativo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    service.processarItem(requisicao());
+
+    verify(ativoRepository).buscarExistentes(2L, "P1", null, null);
+  }
+
+  @Test
+  void ativoNovoEhCriadoNoCicloMaisRecente() throws Exception {
+    stubCicloEIa();
+    when(ativoRepository.buscarExistentes(2L, "P1", null, null)).thenReturn(List.of());
+    when(ativoRepository.save(any(Ativo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    service.processarItem(requisicao());
+
+    ArgumentCaptor<Ativo> captor = ArgumentCaptor.forClass(Ativo.class);
+    verify(ativoRepository).save(captor.capture());
+    assertThat(captor.getValue().getCiclo()).isSameAs(ciclo2);
+  }
+
+  @Test
+  void ativoJaExistenteNoCicloEhAtualizadoEmVezDeDuplicar() throws Exception {
+    stubCicloEIa();
+    Ativo existente = Ativo.builder().id(50L).patrimonio("P1").ciclo(ciclo2).build();
+    when(ativoRepository.buscarExistentes(2L, "P1", null, null)).thenReturn(List.of(existente));
+    when(ativoRepository.save(any(Ativo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    ItemInventarioResponse resp = service.processarItem(requisicao());
+
+    assertThat(resp.ativoId()).isEqualTo(50L);
+    verify(ativoRepository, times(1)).save(any(Ativo.class));
+  }
+
+  @Test
+  void duplicadaExistenteNaoDerrubaAFoto() throws Exception {
+    stubCicloEIa();
+    Ativo primeiro = Ativo.builder().id(7L).ciclo(ciclo2).build();
+    Ativo segundo = Ativo.builder().id(8L).ciclo(ciclo2).build();
+    when(ativoRepository.buscarExistentes(2L, "P1", null, null))
+        .thenReturn(List.of(primeiro, segundo));
+    when(ativoRepository.save(any(Ativo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    ItemInventarioResponse resp = service.processarItem(requisicao());
+
+    assertThat(resp.ativoId()).isEqualTo(7L);
+  }
+
+  @Test
+  void exportarExcelTrazSoOsAtivosDoCicloPedido() throws Exception {
+    Ativo a1 = Ativo.builder().id(1L).patrimonio("P1").tipoEquipamento(TipoEquipamento.OUTRO).build();
+    Ativo a2 = Ativo.builder().id(2L).patrimonio("P2").tipoEquipamento(TipoEquipamento.OUTRO).build();
+    when(ativoRepository.findByCicloId(2L)).thenReturn(List.of(a1, a2));
+
+    byte[] xlsx = service.exportarExcel(2L);
+
+    verify(ativoRepository).findByCicloId(2L);
+    verify(ativoRepository, never()).findAll();
+    try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+      Sheet sheet = wb.getSheetAt(0);
+      // 1 linha de cabeçalho + 2 ativos do ciclo
+      assertThat(sheet.getLastRowNum()).isEqualTo(2);
+    }
+  }
+
+  private void stubCicloEIa() throws Exception {
+    when(cicloInventarioRepository.findTopByOrderByIdDesc()).thenReturn(Optional.of(ciclo2));
+    when(colaboradorRepository.findByMatricula("100")).thenReturn(Optional.of(ana));
+    when(geminiVisionService.extrairDados(anyList(), any())).thenReturn(dadosIa);
+    when(fotoStorageService.gerarNomePadrao(any(), any(), any(), anyInt(), anyInt()))
+        .thenReturn("NOTEBOOK_P1_1.jpg");
+    when(fotoStorageService.salvarFoto(any(), any())).thenReturn(Path.of("fotos/x.jpg"));
+  }
+
+  private CadastroItemRequest requisicao() {
+    return new CadastroItemRequest("100", null, TipoEquipamento.NOTEBOOK, List.of(foto));
+  }
+
+  @Test
+  void fotoSalvaMarcaAtivoComTemFoto() throws Exception {
+    stubCicloEIa();
+    when(ativoRepository.buscarExistentes(2L, "P1", null, null)).thenReturn(List.of());
+    when(ativoRepository.save(any(Ativo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    service.processarItem(requisicao());
+
+    ArgumentCaptor<Ativo> captor = ArgumentCaptor.forClass(Ativo.class);
+    verify(ativoRepository).save(captor.capture());
+    assertThat(captor.getValue().getTemFoto()).isTrue();
+  }
+}

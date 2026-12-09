@@ -29,5 +29,15 @@ public enum TipoEquipamento {
     GBIC,
     MOCHILA,
     FID,
+    CABO_IDRAC,
+    BASE_MONITOR,
+    ORELHA_DE_SWITCH,
+    FONTE,
+    WEBCAM,
+    SOM,
+    DATACOM,
+    DVR,
+    GATEWAY,
+    PROJETOR,
     OUTRO
 }

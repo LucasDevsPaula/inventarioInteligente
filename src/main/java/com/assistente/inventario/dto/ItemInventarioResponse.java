@@ -9,6 +9,7 @@ public record ItemInventarioResponse(
         String nomeColaborador,
         String cargo,
         String setor,
+        String setorAtivo,
         String tipoEquipamento,
         String fabricante,
         String modelo,

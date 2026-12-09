@@ -33,7 +33,7 @@ public class Colaborador {
     @Column(name = "data_cadastro")
     private LocalDateTime dataCadastro;
 
-    @OneToMany(mappedBy = "colaborador", cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "colaborador")
     private List<Ativo> ativos;
 
     @PrePersist

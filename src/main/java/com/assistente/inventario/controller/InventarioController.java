@@ -4,6 +4,8 @@ import com.assistente.inventario.dto.CadastroItemRequest;
 import com.assistente.inventario.dto.CadastroLoteRequest;
 import com.assistente.inventario.dto.ItemInventarioResponse;
 import com.assistente.inventario.dto.ProcessarLoteResponse;
+import com.assistente.inventario.model.CicloInventario;
+import com.assistente.inventario.service.CicloInventarioService;
 import com.assistente.inventario.service.FotoStorageService;
 import com.assistente.inventario.service.InventarioService;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +30,7 @@ public class InventarioController {
 
   private final InventarioService inventarioService;
   private final FotoStorageService fotoStorageService;
+  private final CicloInventarioService cicloService;
 
   @PostMapping(value = "/processar-item", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   public ResponseEntity<ItemInventarioResponse> processarItem(
@@ -45,12 +48,14 @@ public class InventarioController {
     return ResponseEntity.status(207).body(response);
   }
 
+  // Exporta o ciclo mais recente (mesmo ciclo que recebe as fotos novas)
   @GetMapping("/exportar-excel")
   public ResponseEntity<byte[]> exportarExcel() throws IOException {
-    byte[] excelBytes = inventarioService.exportarExcel();
+    CicloInventario ciclo = cicloService.buscarAtual();
+    byte[] excelBytes = inventarioService.exportarExcel(ciclo.getId());
 
     return ResponseEntity.ok()
-            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=inventario_t3_sbcr.xlsx")
+            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=inventario_ciclo_" + ciclo.getId() + ".xlsx")
             .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
             .body(excelBytes);
   }
