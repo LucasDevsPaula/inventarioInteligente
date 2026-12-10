@@ -7,6 +7,7 @@ API REST em **Spring Boot** para cadastro de ativos de TI (notebooks, celulares,
 ## Sumário
 
 - [Funcionalidades](#funcionalidades)
+- [Ciclos de inventário](#ciclos-de-inventário)
 - [Arquitetura](#arquitetura)
 - [Estrutura do projeto](#estrutura-do-projeto)
 - [Modelo de dados](#modelo-de-dados)
@@ -19,7 +20,9 @@ API REST em **Spring Boot** para cadastro de ativos de TI (notebooks, celulares,
 
 ## Funcionalidades
 
-- **Cadastro de item com foto(s)**: envia uma ou mais fotos de um ativo, a IA extrai os dados e o ativo é salvo no banco.
+- **Ciclos de inventário**: cada ciclo é uma base própria de ativos (`ativos.ciclo_id`). O ciclo 1 foi criado na migração com os ativos já existentes; novos ciclos nascem vazios. Ver [Ciclos de inventário](#ciclos-de-inventário).
+- **Cadastro de item com foto(s)**: envia uma ou mais fotos de um ativo, a IA extrai os dados e o ativo é salvo no banco, no **ciclo mais recente**. Sem nenhum ciclo cadastrado, retorna `400`.
+- **Flag `tem_foto`**: cada ativo indica se já tem foto. Permite listar os ativos sem foto de um ciclo.
 - **Identificação automática do tipo**: se o tipo do equipamento não for informado, a IA o identifica a partir da imagem. Valores desconhecidos caem em `OUTRO`.
 - **CRUD de colaboradores**: cadastro, consulta, atualização e exclusão em `/api/colaboradores`, identificado pela matrícula.
 - **Vínculo por matrícula**: o ativo é vinculado a um colaborador já cadastrado apenas pela matrícula. Matrícula inexistente retorna `404`.
@@ -27,10 +30,30 @@ API REST em **Spring Boot** para cadastro de ativos de TI (notebooks, celulares,
 - **Renomeação padronizada das fotos**: no formato `TIPO - PATRIMÔNIO - SERIAL[ - FOTO n].ext`. Quando não há nenhum identificador, gera `TIPO - SEM_ID_n[ - FOTO n].ext`, sem sobrescrever arquivos existentes.
 - **Processamento em lote**: envia várias fotos de uma vez; cada foto é processada de forma independente e o retorno detalha sucessos e falhas.
 - **Histórico de fotos**: cada foto salva gera um registro em `registros_inventario`, vinculado ao ativo.
-- **Exportação para Excel (.xlsx)**: gera uma planilha "Inventário T3 SBCR" com todos os ativos e colaboradores, com cabeçalho estilizado e colunas auto-ajustadas.
+- **Exportação para Excel (.xlsx)**: gera a planilha de um ciclo com todos os seus ativos e colaboradores, com cabeçalho estilizado e colunas auto-ajustadas. Ver [Exportação](#3-exportar-inventário-para-excel).
 - **Visualização de fotos**: serve as imagens armazenadas em disco pela API.
 - **Tratamento padronizado de erros**: erros de validação retornam `400`; falhas internas retornam `500` com mensagem genérica.
 - **Documentação interativa**: a biblioteca springdoc-openapi está incluída, então a documentação Swagger fica disponível pelos caminhos padrão (`/swagger-ui.html` e `/v3/api-docs`).
+
+---
+
+## Ciclos de inventário
+
+Um **ciclo** é um período de inventário (ex.: "Ciclo 1", "Ciclo 2"). Cada ciclo tem suas próprias linhas em `ativos`, então o histórico de um ciclo não muda quando outro é alterado.
+
+- **Ciclo 1:** criado automaticamente na primeira subida com a migração (`CicloInicialInicializador`), com todos os ativos que já existiam. O nome vem de `app.ciclo-inicial.nome` (padrão `Ciclo 1`). A rotina é idempotente: não cria outro ciclo se já houver algum.
+- **Ciclo novo:** nasce vazio. Os ativos entram pelo fluxo de fotos, que sempre usa o **ciclo mais recente**.
+- **Exportação:** cada ciclo tem a sua própria planilha, com os ativos somente daquele ciclo.
+- **Fotos:** ficam no ativo (`registros_inventario.ativo_id`), então acompanham o ciclo de cada ativo.
+- **Mesmo equipamento em dois ciclos:** são duas linhas em `ativos`, uma por ciclo. Comparar um ciclo com outro depende de casar por patrimônio, service tag ou IMEI.
+
+Para abrir um ciclo novo, crie-o antes de enviar as fotos:
+
+```bash
+curl -X POST http://localhost:8080/api/inventario/ciclos \
+  -H 'Content-Type: application/json' \
+  -d '{"nome":"Ciclo 2"}'
+```
 
 ---
 
@@ -43,18 +66,21 @@ O projeto segue uma arquitetura em **camadas** clássica do Spring:
             │  HTTP multipart/form-data  ·  JSON  ·  XLSX
             ▼
  ┌──────────────────────────────┐
- │ Controller                   │  InventarioController  (/api/inventario)
+ │ Controller                   │  InventarioController, CicloInventarioController,
+ │                              │  ColaboradorController
  │ Tratamento de erros          │  ApiExceptionHandler  (@RestControllerAdvice)
  └──────────────┬───────────────┘
                 ▼
  ┌──────────────────────────────┐
- │ Service (regras de negócio)  │  InventarioService
+ │ Service (regras de negócio)  │  InventarioService, CicloInventarioService,
+ │                              │  ColaboradorService
  │                              │   ├─ GeminiVisionService  → Google Gemini (IA)
  │                              │   └─ FotoStorageService   → disco local
  └──────────────┬───────────────┘
                 ▼
  ┌──────────────────────────────┐
- │ Repository (Spring Data JPA) │  Ativo / Colaborador / RegistroInventario
+ │ Repository (Spring Data JPA) │  Ativo / Colaborador / CicloInventario /
+ │                              │  RegistroInventario / Setor
  └──────────────┬───────────────┘
                 ▼
           PostgreSQL
@@ -78,12 +104,12 @@ O projeto segue uma arquitetura em **camadas** clássica do Spring:
 ### Fluxo de cadastro de um item
 
 1. O controller recebe o `multipart/form-data` e o converte em `CadastroItemRequest`.
-2. `InventarioService.processarItem` valida se há ao menos uma foto.
+2. `InventarioService.processarItem` valida se há ao menos uma foto e busca o **ciclo mais recente**. Sem ciclo, retorna erro pedindo para criar um.
 3. `GeminiVisionService.extrairDados` envia o prompt e as imagens ao Gemini e converte a resposta JSON em `DadosExtraidosFotoDto`.
 4. Define o tipo do equipamento (informado > identificado pela IA > `OUTRO`).
 5. Cria ou atualiza o `Colaborador` pela matrícula.
-6. Procura um `Ativo` existente por patrimônio, service tag ou IMEI; cria ou atualiza.
-7. Para cada foto: gera o nome padronizado (`FotoStorageService.gerarNomePadrao`), grava o arquivo em disco e registra um `RegistroInventario`.
+6. Procura um `Ativo` **no ciclo** por patrimônio, service tag ou IMEI; cria ou atualiza. Se já existirem linhas que coincidam, usa a primeira. Outros ciclos não são afetados.
+7. Para cada foto: gera o nome padronizado (`FotoStorageService.gerarNomePadrao`), grava o arquivo em disco, registra um `RegistroInventario` e marca `tem_foto = true` no ativo.
 8. Retorna `ItemInventarioResponse` com os dados do ativo, o colaborador, a localização detectada na foto e os caminhos salvos.
 
 ---
@@ -100,18 +126,25 @@ inventarioInteligente/
     │   ├── java/com/assistente/inventario/
     │   │   ├── InventarioApplication.java        # Ponto de entrada
     │   │   ├── controller/
-    │   │   │   └── InventarioController.java     # Endpoints REST
+    │   │   │   ├── InventarioController.java     # Itens, lotes, exportação do ciclo mais recente, fotos
+    │   │   │   ├── CicloInventarioController.java # Ciclos e ativos por ciclo
+    │   │   │   └── ColaboradorController.java    # CRUD de colaboradores
     │   │   ├── service/
-    │   │   │   ├── InventarioService.java        # Regras de negócio
+    │   │   │   ├── InventarioService.java        # Regras de negócio do cadastro e exportação
+    │   │   │   ├── CicloInventarioService.java   # Criação e consulta de ciclos
+    │   │   │   ├── CicloInicialInicializador.java # Migração do ciclo 1 e tem_foto (ApplicationRunner)
+    │   │   │   ├── ColaboradorService.java
     │   │   │   ├── GeminiVisionService.java      # Integração com a IA
     │   │   │   └── FotoStorageService.java       # Armazenamento e nomes de arquivo
     │   │   ├── repository/
     │   │   │   ├── AtivoRepository.java
     │   │   │   ├── ColaboradorRepository.java
+    │   │   │   ├── CicloInventarioRepository.java
     │   │   │   ├── RegistroInventarioRepository.java
     │   │   │   └── SetorRepository.java
     │   │   ├── model/
     │   │   │   ├── Ativo.java
+    │   │   │   ├── CicloInventario.java
     │   │   │   ├── Colaborador.java
     │   │   │   ├── RegistroInventario.java
     │   │   │   ├── Setor.java
@@ -123,6 +156,8 @@ inventarioInteligente/
     │       └── application.yaml                  # Configuração (não versionado)
     └── test/
         └── java/com/assistente/inventario/
+            ├── controller/                       # CicloInventarioControllerTest, ...
+            ├── service/                          # Testes de serviço (Mockito)
             └── InventarioApplicationTests.java   # Teste de carregamento de contexto
 ```
 
@@ -140,6 +175,13 @@ inventarioInteligente/
 | `setor` | VARCHAR(100) | |
 | `data_cadastro` | TIMESTAMP | Preenchido automaticamente na criação |
 
+### `ciclos_inventario`
+| Campo | Tipo | Observação |
+|---|---|---|
+| `id` | BIGINT | PK, identidade |
+| `nome` | VARCHAR(100) | Obrigatório |
+| `criado_em` | TIMESTAMP | Preenchido automaticamente na criação |
+
 ### `setores`
 | Campo | Tipo | Observação |
 |---|---|---|
@@ -150,8 +192,10 @@ inventarioInteligente/
 | Campo | Tipo | Observação |
 |---|---|---|
 | `id` | BIGINT | PK, identidade |
+| `ciclo_id` | BIGINT | FK → `ciclos_inventario`. Ciclo ao qual a linha pertence. Nulo só durante a migração do ciclo 1 |
 | `colaborador_id` | BIGINT | FK → `colaboradores` |
 | `setor_id` | BIGINT | FK → `setores`. Setor (local) do ativo, independente do setor do colaborador |
+| `tem_foto` | BOOLEAN | Indica se o ativo já tem foto. Ativos antigos são preenchidos na migração |
 | `tipo_equipamento` | VARCHAR(50) | Enum `TipoEquipamento`, obrigatório |
 | `fabricante`, `modelo`, `processador` | VARCHAR | |
 | `patrimonio` | VARCHAR(50) | |
@@ -175,9 +219,9 @@ inventarioInteligente/
 | `criado_em` | TIMESTAMP | Preenchido automaticamente |
 
 ### Enum `TipoEquipamento`
-`NOTEBOOK`, `DESKTOP`, `IMPRESSORA`, `MONITOR`, `TECLADO`, `MOUSE`, `SWITCH`, `SERVIDOR`, `CELULAR`, `AUTOTRANSFORMADOR`, `CADEADO`, `CAMERA`, `CENTRAL_TELEFONICA`, `CONDICIONADOR_DE_AR`, `CONTROLE_DE_ACESSO`, `DISTRIBUIDOR_OPTICO`, `FIREWALL`, `LEITOR_BIOMETRICO`, `MONITOR_FID`, `NOBREAK`, `RACK`, `STORAGE`, `TBOX`, `TABLET`, `TELEFONE`, `GBIC`, `MOCHILA`, `FID`, `OUTRO`.
+`NOTEBOOK`, `DESKTOP`, `IMPRESSORA`, `MONITOR`, `TECLADO`, `MOUSE`, `SWITCH`, `SERVIDOR`, `CELULAR`, `AUTOTRANSFORMADOR`, `CADEADO`, `CAMERA`, `CENTRAL_TELEFONICA`, `CONDICIONADOR_DE_AR`, `CONTROLE_DE_ACESSO`, `DISTRIBUIDOR_OPTICO`, `FIREWALL`, `LEITOR_BIOMETRICO`, `MONITOR_FID`, `NOBREAK`, `RACK`, `STORAGE`, `TBOX`, `TABLET`, `TELEFONE`, `GBIC`, `MOCHILA`, `FID`, `CABO_IDRAC`, `BASE_MONITOR`, `ORELHA_DE_SWITCH`, `FONTE`, `WEBCAM`, `SOM`, `DATACOM`, `DVR`, `GATEWAY`, `PROJETOR`, `OUTRO`.
 
-> O schema é gerado pelo Hibernate com `ddl-auto: update`.
+> O schema é gerado pelo Hibernate com `ddl-auto: update`. Atenção: esse modo **não atualiza** a CHECK constraint de `tipo_equipamento` quando novos valores são adicionados ao enum. Nesse caso, a constraint precisa ser recriada manualmente no banco (`ALTER TABLE ativos DROP CONSTRAINT ativos_tipo_equipamento_check; ALTER TABLE ativos ADD CONSTRAINT ...`), senão o insert falha com erro de violação.
 
 ---
 
@@ -199,7 +243,7 @@ Base: `http://localhost:8080/api/inventario`
 | `fotos` | arquivo(s) | Sim | Pelo menos uma imagem |
 
 - **Resposta `200 OK`:** `ItemInventarioResponse` (ID do ativo, dados do colaborador, dados do equipamento, status, localização, nomes e caminhos das fotos, data de registro).
-- **Erros:** `400` sem fotos ou sem matrícula; `404` se a matrícula não existir; `500` em falha da IA ou do banco.
+- **Erros:** `400` sem fotos, sem matrícula ou sem nenhum ciclo cadastrado; `404` se a matrícula não existir; `500` em falha da IA ou do banco.
 
 ### 2. Processar lote de fotos
 `POST /api/inventario/processar-lotes`
@@ -212,12 +256,25 @@ Base: `http://localhost:8080/api/inventario`
 - **Corpo:** `ProcessarLoteResponse` com `total`, `sucesso`, `falha` e a lista `itens` (cada um com `ok`, `payload` ou `erro`).
 
 ### 3. Exportar inventário para Excel
-`GET /api/inventario/exportar-excel`
+`GET /api/inventario/exportar-excel`: exporta o **ciclo mais recente**.
 
-- **Resposta `200 OK`:** arquivo `inventario_t3_sbcr.xlsx` (`Content-Disposition: attachment`).
-- Gera uma linha por ativo, com 24 colunas (a coluna SETOR vem do setor do ativo) (matrícula, nome, cargo, setor, equipamento, fabricante, service tag, IMEI, patrimônio, modelo, nº de série, MAC, status, linha corporativa, processador, entre outras). Colunas sem dado correspondente são preenchidas com `N/A` ou valores fixos do layout.
+- **Resposta `200 OK`:** arquivo `inventario_ciclo_{id}.xlsx` (`Content-Disposition: attachment`).
+- Gera uma linha por ativo **do ciclo**, com 24 colunas (a coluna SETOR vem do setor do ativo) (matrícula, nome, cargo, setor, equipamento, fabricante, service tag, IMEI, patrimônio, modelo, nº de série, MAC, status, linha corporativa, processador, entre outras). Colunas sem dado correspondente são preenchidas com `N/A` ou valores fixos do layout. A coluna OBSERVAÇÃO sai sempre com `N/A`.
+- Para exportar um ciclo específico, use `GET /api/inventario/ciclos/{id}/exportar-excel`.
 
-### 4. Colaboradores (CRUD)
+### 4. Ciclos de inventário
+Base: `http://localhost:8080/api/inventario/ciclos`
+
+| Método | Rota | Descrição | Respostas |
+|---|---|---|---|
+| `POST` | `/api/inventario/ciclos` | Cria um ciclo vazio (`{"nome": "..."}`) | `201`, `400` (nome em branco) |
+| `GET` | `/api/inventario/ciclos` | Lista os ciclos, com `totalAtivos` de cada um | `200` |
+| `GET` | `/api/inventario/ciclos/{id}/ativos?temFoto=` | Lista os ativos do ciclo. `temFoto=false` mostra só os que não têm foto; sem o parâmetro, lista todos | `200`, `404` |
+| `GET` | `/api/inventario/ciclos/{id}/exportar-excel` | Planilha do ciclo (`inventario_ciclo_{id}.xlsx`) | `200`, `404` |
+
+- Exemplo para listar os ativos sem foto do ciclo 1: `GET /api/inventario/ciclos/1/ativos?temFoto=false`.
+
+### 5. Colaboradores (CRUD)
 Base: `http://localhost:8080/api/colaboradores`. Identificação pela **matrícula**, que é imutável.
 
 | Método | Rota | Descrição | Respostas |
@@ -230,7 +287,7 @@ Base: `http://localhost:8080/api/colaboradores`. Identificação pela **matrícu
 
 - Para excluir um colaborador com ativos, reatribua ou remova os ativos antes.
 
-### 5. Visualizar foto
+### 6. Visualizar foto
 `GET /api/inventario/fotos/{nomeArquivo}`
 
 - **Parâmetro de caminho:** `nomeArquivo`, o nome final da foto (ex.: `NOTEBOOK - 123456 - 4VP7TY3.jpg`).
@@ -250,8 +307,15 @@ Base: `http://localhost:8080/api/colaboradores`. Identificação pela **matrícu
 |---|---|---|
 | `processarItem` | `POST /processar-item` | Recebe um item com fotos e delega ao serviço. |
 | `processarLotes` | `POST /processar-lotes` | Processa várias fotos; retorna `200` ou `207` conforme o resultado. |
-| `exportarExcel` | `GET /exportar-excel` | Gera e devolve a planilha `.xlsx`. |
+| `exportarExcel` | `GET /exportar-excel` | Gera e devolve a planilha do ciclo mais recente. |
 | `exibirFoto` | `GET /fotos/{nomeArquivo}` | Localiza a foto no diretório de armazenamento e a devolve. |
+
+### Controller: `CicloInventarioController`
+| Método | Rota | Descrição |
+|---|---|---|
+| `criar` / `listar` | `/api/inventario/ciclos` | Cria e lista ciclos, delegando a `CicloInventarioService`. |
+| `listarAtivos` | `GET /api/inventario/ciclos/{id}/ativos` | Lista os ativos do ciclo, com filtro opcional `temFoto`. |
+| `exportarExcel` | `GET /api/inventario/ciclos/{id}/exportar-excel` | Planilha de um ciclo específico. |
 
 ### Controller: `ColaboradorController`
 | Método | Rota | Descrição |
@@ -261,9 +325,21 @@ Base: `http://localhost:8080/api/colaboradores`. Identificação pela **matrícu
 ### Service: `InventarioService`
 | Método | Descrição |
 |---|---|
-| `processarItem(CadastroItemRequest)` | Fluxo completo de cadastro: IA, tipo, colaborador, ativo, fotos e registros. Transacional. |
+| `processarItem(CadastroItemRequest)` | Fluxo completo de cadastro no ciclo mais recente: IA, tipo, colaborador, ativo, fotos, `tem_foto` e registros. Transacional. |
 | `processarLote(CadastroLoteRequest)` | Chama `processarItem` para cada foto, isolando falhas e contabilizando totais. |
-| `exportarExcel()` | Monta a planilha de todos os ativos com Apache POI. |
+| `exportarExcel(Long cicloId)` | Monta a planilha dos ativos do ciclo com Apache POI. |
+
+### Service: `CicloInventarioService`
+| Método | Descrição |
+|---|---|
+| `criar(nome)` | Cria um ciclo vazio. Nome em branco gera `400`. |
+| `listar()` | Lista os ciclos com a contagem de ativos. |
+| `buscar(id)` | Retorna o ciclo ou `404`. |
+| `buscarAtual()` | Retorna o ciclo mais recente. |
+| `listarAtivos(cicloId, temFoto)` | Lista os ativos do ciclo; `temFoto` nulo traz todos. |
+
+### Componente: `CicloInicialInicializador` (`ApplicationRunner`)
+Roda na subida da aplicação. Se não houver nenhum ciclo, cria o ciclo inicial e vincula todos os ativos existentes a ele. Depois preenche `tem_foto` nos ativos que ainda não têm o valor, marcando `true` onde já há registros de foto. Não repete o trabalho em execuções seguintes.
 
 ### Service: `ColaboradorService`
 | Método | Descrição |
@@ -292,12 +368,11 @@ Base: `http://localhost:8080/api/colaboradores`. Identificação pela **matrícu
 ### Repositories (Spring Data JPA)
 | Interface | Consultas personalizadas |
 |---|---|
-| `AtivoRepository` | `existsByColaboradorId`, `findByPatrimonio`, `findByServiceTagSerialIgnoreCase`, `findByImei1`, `findByColaboradorMatricula`, `findByTipoEquipamento`, `buscarExistente(patrimonio, serviceTag, imei1)` (`@Query`, retorna o ativo que coincida com qualquer um dos identificadores). |
+| `AtivoRepository` | `existsByColaboradorId`, `findByPatrimonio`, `findByServiceTagSerialIgnoreCase`, `findByImei1`, `findByColaboradorMatricula`, `findByTipoEquipamento`, `findByCicloId`, `findByTemFotoIsNull`, `buscarExistentes(cicloId, patrimonio, serviceTag, imei1)` (`@Query`, restrito ao ciclo, retorna todas as linhas que coincidam). |
 | `ColaboradorRepository` | `findByMatricula`, `existsByMatricula`, `findByNomeContainingIgnoreCase`, `findBySetorIgnoreCase`, `findByNomeIgnoreCase`. |
+| `CicloInventarioRepository` | `findTopByOrderByIdDesc` (ciclo mais recente). |
 | `SetorRepository` | `findByNomeIgnoreCase`. |
-| `RegistroInventarioRepository` | `findByAtivoIdOrderByCriadoEmDesc`, `findTop50ByOrderByCriadoEmDesc`. |
-
-> Os métodos de consulta do `RegistroInventarioRepository` ainda não são usados por nenhum endpoint.
+| `RegistroInventarioRepository` | `findByAtivoIdOrderByCriadoEmDesc`, `findTop50ByOrderByCriadoEmDesc`, `findAtivoIdsComRegistro` (usado na migração de `tem_foto`). |
 
 ### Tratamento de erros: `ApiExceptionHandler`
 | Método | Exceção | Resposta |
@@ -357,11 +432,21 @@ CREATE DATABASE inventario_db;
 
 A aplicação sobe em `http://localhost:8080`.
 
+Para subir em outra porta ou apontar para outro banco, use variáveis de ambiente, por exemplo: `SERVER_PORT=8081 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/inventario_teste ./mvnw spring-boot:run`.
+
 ### Testes
 
 ```bash
 ./mvnw test
 ```
+
+Somente o teste de contexto (`InventarioApplicationTests`, `@SpringBootTest`) usa o PostgreSQL. Os demais usam Mockito ou `@WebMvcTest`. Para não rodar o teste de contexto no banco real, aponte para um banco de teste:
+
+```bash
+./mvnw test -Dspring.datasource.url=jdbc:postgresql://localhost:5432/inventario_teste
+```
+
+Hoje são 35 testes (serviços com Mockito, controllers com `@WebMvcTest` e o teste de contexto).
 
 ---
 
@@ -378,10 +463,12 @@ A aplicação sobe em `http://localhost:8080`.
   - `cascade = ALL` foi removido de `Colaborador.ativos`, para que excluir um colaborador não apague ativos e fotos em cascata.
   - Validação manual via `IllegalArgumentException` → `400` (o projeto não usa `spring-boot-starter-validation`).
 - **Contrato alterado:** `processar-item` e `processar-lotes` não aceitam mais `nome`, `cargo` e `setor`; clientes enviam apenas `matricula` (e opcionalmente `setorAtivo`).
+- **Ciclos:** a base de ativos é por ciclo (`ativos.ciclo_id`), em vez de um histórico de alterações. Isso evita que uma nova foto sobrescreva a linha de um ciclo anterior. Por isso, toda busca de ativo no fluxo de cadastro é restrita ao ciclo.
 - **Pendências:**
-  - Não há migrations versionadas (Flyway/Liquibase). Com `ddl-auto: update`, o backfill acima é manual.
+  - Não há migrations versionadas (Flyway/Liquibase). Com `ddl-auto: update`, o backfill acima é manual, e as constraints de enum precisam de ajuste manual (ver a seção de modelo de dados).
   - `localizacao` em `registros_inventario` ainda não é usada.
-  - Os testes automatizados cobrem apenas `contextLoads`, que exige PostgreSQL.
+  - Não existe importação de planilha de ativos. Se precisar, ela foi removida do código e está no histórico do git (commits `6d6d137`, `cad53b7`).
+  - Anexar foto a um ativo existente pelo id (sem depender da IA) ainda não foi implementado.
 
 ## Tecnologias
 
