@@ -164,6 +164,70 @@ public class InventarioService {
         LocalDateTime.now());
   }
 
+  /**
+   * Anexa fotos a um ativo já cadastrado (sem IA): renomeia no padrão, grava em disco sem
+   * sobrescrever arquivos existentes, registra no histórico e marca tem_foto=true.
+   */
+  @Transactional
+  public FotoAtivoResponse anexarFotos(Long ativoId, List<MultipartFile> fotos) throws IOException {
+    Ativo ativo =
+        ativoRepository
+            .findById(ativoId)
+            .orElseThrow(
+                () -> new RecursoNaoEncontradoException("Ativo não encontrado: " + ativoId));
+    List<MultipartFile> validas =
+        fotos == null ? List.of() : fotos.stream().filter(f -> f != null && !f.isEmpty()).toList();
+    if (validas.isEmpty()) {
+      throw new IllegalArgumentException("Envie pelo menos uma foto.");
+    }
+
+    DadosExtraidosFotoDto dados =
+        new DadosExtraidosFotoDto(
+            null,
+            ativo.getFabricante(),
+            ativo.getModelo(),
+            ativo.getPatrimonio(),
+            ativo.getServiceTagSerial(),
+            ativo.getNumeroSerie(),
+            ativo.getImei1(),
+            ativo.getMacAddress(),
+            ativo.getLinhaCorporativa(),
+            ativo.getProcessador(),
+            null);
+    String tipo = ativo.getTipoEquipamento() != null ? ativo.getTipoEquipamento().name() : null;
+    Long cicloId = ativo.getCiclo() != null ? ativo.getCiclo().getId() : null;
+
+    // A numeração FOTO n continua a partir das fotos que o ativo já tem
+    int existentes = registroInventarioRepository.findByAtivoIdOrderByCriadoEmDesc(ativoId).size();
+    int total = existentes + validas.size();
+    List<String> nomes = new ArrayList<>();
+    List<String> caminhos = new ArrayList<>();
+
+    for (int i = 0; i < validas.size(); i++) {
+      MultipartFile foto = validas.get(i);
+      String nomeOriginal = foto.getOriginalFilename();
+      String nome =
+          fotoStorageService.resolverNomeLivre(
+              fotoStorageService.gerarNomePadrao(tipo, dados, nomeOriginal, existentes + i + 1, total),
+              cicloId);
+      Path caminho = fotoStorageService.salvarFoto(foto, nome);
+      nomes.add(nome);
+      caminhos.add(caminho.toString());
+
+      registroInventarioRepository.save(
+          RegistroInventario.builder()
+              .ativo(ativo)
+              .nomeArquivoOriginal(nomeOriginal)
+              .nomeArquivoRenomeado(nome)
+              .caminhoFoto(caminho.toString())
+              .build());
+    }
+
+    ativo.setTemFoto(true);
+    ativoRepository.save(ativo);
+    return new FotoAtivoResponse(ativoId, true, nomes, caminhos, total);
+  }
+
   private CicloInventario buscarCicloAtual() {
     return cicloInventarioRepository
         .findTopByOrderByIdDesc()

@@ -322,7 +322,22 @@ A comparação é feita com o ciclo **imediatamente anterior** (maior id menor q
 - Os identificadores únicos são patrimônio, service tag/S/N, IMEI e número de série: qualquer um deles casa a linha com o ciclo anterior. Só o item novo **sem nenhum** deles recebe o service tag `EQUIPAMENTO_SEM_ID_n`.
 - Depois, `GET /api/inventario/ciclos/{id}/ativos?temFoto=false` lista o que falta fotografar.
 
-### 7. Visualizar foto
+### 7. Enviar foto de um ativo já cadastrado
+`POST /api/inventario/ativos/{id}/fotos` (`multipart/form-data`, campo `fotos` com uma ou mais imagens)
+
+Usado para as fotos pedidas pela importação (`GET /api/inventario/ciclos/{id}/ativos?temFoto=false` lista os `id`). **Não usa IA**: o ativo já está identificado, então nada nele é recriado ou reescrito.
+
+- Cada foto é renomeada no padrão `TIPO - PATRIMÔNIO - SERIAL[ - FOTO n].ext`, a partir dos dados do ativo; a numeração `FOTO n` continua a partir das fotos que ele já tem (as novas são **acrescentadas**).
+- **Nunca sobrescreve arquivo existente.** Se o nome já existe (por exemplo, a foto do mesmo equipamento no ciclo anterior), a foto nova sai como `... - CICLO n.ext` (e `(2)`, `(3)` se também existir).
+- Para cada foto cria um `RegistroInventario` e marca `tem_foto = true`; o ativo sai da lista `temFoto=false`. A cor da exportação (amarelo/laranja) não muda.
+- **Resposta `200`:** `FotoAtivoResponse` (`ativoId`, `temFoto`, `nomesArquivos`, `caminhos`, `totalFotos`). **Erros:** `400` sem foto, `404` ativo inexistente.
+
+```bash
+curl -X POST http://localhost:8080/api/inventario/ativos/123/fotos \
+  -F 'fotos=@/caminho/foto1.jpg' -F 'fotos=@/caminho/foto2.jpg'
+```
+
+### 8. Visualizar foto
 `GET /api/inventario/fotos/{nomeArquivo}`
 
 - **Parâmetro de caminho:** `nomeArquivo`, o nome final da foto (ex.: `NOTEBOOK - 123456 - 4VP7TY3.jpg`).
@@ -343,6 +358,7 @@ A comparação é feita com o ciclo **imediatamente anterior** (maior id menor q
 | `processarItem` | `POST /processar-item` | Recebe um item com fotos e delega ao serviço. |
 | `processarLotes` | `POST /processar-lotes` | Processa várias fotos; retorna `200` ou `207` conforme o resultado. |
 | `exportarExcel` | `GET /exportar-excel` | Gera e devolve a planilha do ciclo mais recente. |
+| `anexarFotos` | `POST /ativos/{id}/fotos` | Anexa fotos a um ativo existente, sem IA. |
 | `exibirFoto` | `GET /fotos/{nomeArquivo}` | Localiza a foto no diretório de armazenamento e a devolve. |
 
 ### Controller: `CicloInventarioController`
@@ -362,6 +378,7 @@ A comparação é feita com o ciclo **imediatamente anterior** (maior id menor q
 |---|---|
 | `processarItem(CadastroItemRequest)` | Fluxo completo de cadastro no ciclo mais recente: IA, tipo, colaborador, ativo, fotos, `tem_foto` e registros. Transacional. |
 | `processarLote(CadastroLoteRequest)` | Chama `processarItem` para cada foto, isolando falhas e contabilizando totais. |
+| `anexarFotos(ativoId, fotos)` | Anexa fotos a um ativo existente (sem IA): renomeia, grava sem sobrescrever, registra e marca `tem_foto`. Transacional. |
 | `exportarExcel(Long cicloId)` | Monta a planilha dos ativos do ciclo com Apache POI. |
 
 ### Controller: `ImportacaoController`
@@ -409,6 +426,7 @@ Roda na subida da aplicação. Se não houver nenhum ciclo, cria o ciclo inicial
 | `FotoStorageService(diretorio)` | Cria o diretório de fotos, se não existir. |
 | `gerarNomePadrao(tipo, dados, nomeOriginal, indice, total)` | Monta o nome final da foto a partir do tipo, patrimônio e serial. Trata o caso `SEM_ID` com sequência. |
 | `sanitizar(valor)` | Remove espaços e substitui caracteres inválidos em nomes de arquivo (`\ / : * ? " < > |`) por `_`. |
+| `resolverNomeLivre(nome, cicloId)` | Se o nome já existe em disco, devolve `... - CICLO n.ext` (e `(2)`, `(3)`...), para nunca sobrescrever foto de outro ciclo. |
 | `salvarFoto(file, nomeFinal)` | Copia o arquivo para o diretório de destino, substituindo se já existir. |
 | `getDiretorioDestino()` | Retorna o diretório de armazenamento. |
 
@@ -493,7 +511,7 @@ Somente o teste de contexto (`InventarioApplicationTests`, `@SpringBootTest`) us
 ./mvnw test -Dspring.datasource.url=jdbc:postgresql://localhost:5432/inventario_teste
 ```
 
-Hoje são 62 testes (serviços com Mockito, controllers com `@WebMvcTest` e o teste de contexto).
+Hoje são 72 testes (serviços com Mockito, controllers com `@WebMvcTest` e o teste de contexto).
 
 ---
 
@@ -514,8 +532,8 @@ Hoje são 62 testes (serviços com Mockito, controllers com `@WebMvcTest` e o te
 - **Pendências:**
   - Não há migrations versionadas (Flyway/Liquibase). Com `ddl-auto: update`, o backfill acima é manual, e as constraints de enum precisam de ajuste manual (ver a seção de modelo de dados).
   - `localizacao` em `registros_inventario` ainda não é usada.
-  - A importação é só para ciclo novo. Edição individual (`PATCH` de ativo) e em lote, e anexar foto a um ativo existente sem IA, ainda não foram implementados.
-  - Anexar foto a um ativo existente pelo id (sem depender da IA) ainda não foi implementado.
+  - A importação é só para ciclo novo. Edição individual (`PATCH` de ativo) e em lote ainda não foram implementadas.
+  - Envio de fotos de vários ativos de uma vez (identificando o ativo pelo nome do arquivo) ainda não foi implementado; hoje é uma chamada por ativo.
 
 ## Tecnologias
 
