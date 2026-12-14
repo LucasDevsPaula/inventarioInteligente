@@ -10,6 +10,8 @@ import static org.mockito.Mockito.*;
 
 import com.assistente.inventario.dto.CadastroItemRequest;
 import com.assistente.inventario.dto.DadosExtraidosFotoDto;
+import com.assistente.inventario.dto.FotoAtivoResponse;
+import com.assistente.inventario.model.RegistroInventario;
 import com.assistente.inventario.dto.ItemInventarioResponse;
 import com.assistente.inventario.model.Ativo;
 import com.assistente.inventario.model.CicloInventario;
@@ -24,6 +26,8 @@ import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeEach;
@@ -138,6 +142,129 @@ class InventarioServiceTest {
       // 1 linha de cabeçalho + 2 ativos do ciclo
       assertThat(sheet.getLastRowNum()).isEqualTo(2);
     }
+  }
+
+  @Test
+  void exportarExcelPintaAlteradosDeAmareloENovosDeLaranja() throws Exception {
+    Ativo alterado = Ativo.builder().id(1L).tipoEquipamento(TipoEquipamento.OUTRO).origemImportacao("ALTERADO").camposAlteradosImportacao("SETOR,STATUS").build();
+    Ativo novo = Ativo.builder().id(2L).tipoEquipamento(TipoEquipamento.OUTRO).origemImportacao("NOVO").build();
+    Ativo comum = Ativo.builder().id(3L).tipoEquipamento(TipoEquipamento.OUTRO).build();
+    when(ativoRepository.findByCicloId(4L)).thenReturn(List.of(alterado, novo, comum));
+
+    byte[] xlsx = service.exportarExcel(4L);
+
+    try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+      Sheet sheet = wb.getSheetAt(0);
+      // ALTERADO: só SETOR (3) e STATUS (16) em amarelo
+      assertThat(sheet.getRow(1).getCell(3).getCellStyle().getFillForegroundColor())
+          .isEqualTo(IndexedColors.YELLOW.getIndex());
+      assertThat(sheet.getRow(1).getCell(16).getCellStyle().getFillForegroundColor())
+          .isEqualTo(IndexedColors.YELLOW.getIndex());
+      assertThat(sheet.getRow(1).getCell(0).getCellStyle().getFillPattern())
+          .isEqualTo(FillPatternType.NO_FILL);
+      // NOVO: linha inteira laranja
+      for (int col : new int[] {0, 23}) {
+        assertThat(sheet.getRow(2).getCell(col).getCellStyle().getFillForegroundColor())
+            .isEqualTo(IndexedColors.LIGHT_ORANGE.getIndex());
+        assertThat(sheet.getRow(3).getCell(col).getCellStyle().getFillPattern())
+            .isEqualTo(FillPatternType.NO_FILL);
+      }
+    }
+  }
+
+  @Test
+  void exportarExcelTrazNotaFiscalRecebidoEObservacaoEDeixaVazioQuandoNulo() throws Exception {
+    Ativo cheio =
+        Ativo.builder().id(1L).tipoEquipamento(TipoEquipamento.OUTRO).notaFiscal("10204")
+            .notaFiscalSe("10204-1").recebido(java.time.LocalDate.of(2025, 11, 28))
+            .observacao("PC BAUMER").build();
+    Ativo vazio = Ativo.builder().id(2L).tipoEquipamento(TipoEquipamento.OUTRO).build();
+    when(ativoRepository.findByCicloId(4L)).thenReturn(List.of(cheio, vazio));
+
+    byte[] xlsx = service.exportarExcel(4L);
+
+    try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+      Sheet sheet = wb.getSheetAt(0);
+      assertThat(sheet.getRow(1).getCell(12).getStringCellValue()).isEqualTo("10204");
+      assertThat(sheet.getRow(1).getCell(13).getStringCellValue()).isEqualTo("10204-1");
+      assertThat(sheet.getRow(1).getCell(18).getStringCellValue()).isEqualTo("28/11/2025");
+      assertThat(sheet.getRow(1).getCell(21).getStringCellValue()).isEqualTo("PC BAUMER");
+      for (int col : new int[] {12, 13, 18, 21}) {
+        assertThat(sheet.getRow(2).getCell(col).getStringCellValue()).isEmpty();
+      }
+    }
+  }
+
+  private Ativo ativoSemFoto() {
+    return Ativo.builder()
+        .id(7L)
+        .ciclo(ciclo2)
+        .tipoEquipamento(TipoEquipamento.NOTEBOOK)
+        .patrimonio("000123")
+        .serviceTagSerial("SN1")
+        .temFoto(false)
+        .build();
+  }
+
+  @Test
+  void anexarFotosSalvaRenomeiaRegistraEMarcaTemFoto() throws Exception {
+    Ativo ativo = ativoSemFoto();
+    when(ativoRepository.findById(7L)).thenReturn(Optional.of(ativo));
+    when(registroInventarioRepository.findByAtivoIdOrderByCriadoEmDesc(7L)).thenReturn(List.of());
+    when(foto.isEmpty()).thenReturn(false);
+    when(foto.getOriginalFilename()).thenReturn("IMG_1.jpg");
+    when(fotoStorageService.gerarNomePadrao(eq("NOTEBOOK"), any(), eq("IMG_1.jpg"), eq(1), eq(1)))
+        .thenReturn("NOTEBOOK - 000123 - SN1.jpg");
+    when(fotoStorageService.resolverNomeLivre("NOTEBOOK - 000123 - SN1.jpg", 2L))
+        .thenReturn("NOTEBOOK - 000123 - SN1 - CICLO 2.jpg");
+    when(fotoStorageService.salvarFoto(any(), eq("NOTEBOOK - 000123 - SN1 - CICLO 2.jpg")))
+        .thenReturn(Path.of("fotos/x.jpg"));
+
+    FotoAtivoResponse r = service.anexarFotos(7L, List.of(foto));
+
+    assertThat(r.nomesArquivos()).containsExactly("NOTEBOOK - 000123 - SN1 - CICLO 2.jpg");
+    assertThat(r.temFoto()).isTrue();
+    assertThat(ativo.getTemFoto()).isTrue();
+    ArgumentCaptor<RegistroInventario> captor = ArgumentCaptor.forClass(RegistroInventario.class);
+    verify(registroInventarioRepository).save(captor.capture());
+    assertThat(captor.getValue().getAtivo()).isSameAs(ativo);
+    assertThat(captor.getValue().getNomeArquivoOriginal()).isEqualTo("IMG_1.jpg");
+    verifyNoInteractions(geminiVisionService);
+  }
+
+  @Test
+  void anexarFotosContinuaANumeracaoDasFotosExistentes() throws Exception {
+    when(ativoRepository.findById(7L)).thenReturn(Optional.of(ativoSemFoto()));
+    when(registroInventarioRepository.findByAtivoIdOrderByCriadoEmDesc(7L))
+        .thenReturn(List.of(RegistroInventario.builder().id(1L).build()));
+    when(foto.isEmpty()).thenReturn(false);
+    when(foto.getOriginalFilename()).thenReturn("b.jpg");
+    when(fotoStorageService.gerarNomePadrao(any(), any(), any(), eq(2), eq(2))).thenReturn("n.jpg");
+    when(fotoStorageService.resolverNomeLivre(any(), any())).thenAnswer(inv -> inv.getArgument(0));
+    when(fotoStorageService.salvarFoto(any(), any())).thenReturn(Path.of("fotos/n.jpg"));
+
+    FotoAtivoResponse r = service.anexarFotos(7L, List.of(foto));
+
+    assertThat(r.totalFotos()).isEqualTo(2);
+    verify(fotoStorageService).gerarNomePadrao(any(), any(), any(), eq(2), eq(2));
+  }
+
+  @Test
+  void anexarFotosAtivoInexistenteRetorna404() {
+    when(ativoRepository.findById(99L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.anexarFotos(99L, List.of(foto)))
+        .isInstanceOf(com.assistente.inventario.errors.RecursoNaoEncontradoException.class);
+  }
+
+  @Test
+  void anexarFotosSemArquivoEhRecusado() {
+    when(ativoRepository.findById(7L)).thenReturn(Optional.of(ativoSemFoto()));
+    when(foto.isEmpty()).thenReturn(true);
+
+    assertThatThrownBy(() -> service.anexarFotos(7L, List.of(foto)))
+        .isInstanceOf(IllegalArgumentException.class);
+    verify(ativoRepository, never()).save(any());
   }
 
   private void stubCicloEIa() throws Exception {

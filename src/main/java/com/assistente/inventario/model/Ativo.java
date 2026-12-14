@@ -4,6 +4,7 @@ import com.assistente.inventario.model.enums.TipoEquipamento;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -66,12 +67,31 @@ public class Ativo {
   @Column(length = 30)
   private String status;
 
+  @Column(name = "nota_fiscal", length = 50)
+  private String notaFiscal;
+
+  @Column(name = "nota_fiscal_se", length = 50)
+  private String notaFiscalSe;
+
+  private LocalDate recebido;
+
+  @Column(length = 500)
+  private String observacao;
+
   @Column(name = "data_atualizacao")
   private LocalDateTime dataAtualizacao;
 
   // Boolean (não primitivo) para o ddl-auto:update aceitar as linhas antigas; o runner preenche
   @Column(name = "tem_foto")
   private Boolean temFoto;
+
+  // Como o ativo entrou pela importação: ALTERADO ou NOVO (nulo = sem destaque na exportação)
+  @Column(name = "origem_importacao", length = 20)
+  private String origemImportacao;
+
+  // Colunas que mudaram na importação (ALTERADO), separadas por vírgula: MATRICULA,SETOR,STATUS
+  @Column(name = "campos_alterados_importacao", length = 100)
+  private String camposAlteradosImportacao;
 
   @OneToMany(mappedBy = "ativo", cascade = CascadeType.ALL, orphanRemoval = true)
   private List<RegistroInventario> fotos;

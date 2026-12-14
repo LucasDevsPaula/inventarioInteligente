@@ -2,6 +2,7 @@ package com.assistente.inventario.controller;
 
 import com.assistente.inventario.dto.CadastroItemRequest;
 import com.assistente.inventario.dto.CadastroLoteRequest;
+import com.assistente.inventario.dto.FotoAtivoResponse;
 import com.assistente.inventario.dto.ItemInventarioResponse;
 import com.assistente.inventario.dto.ProcessarLoteResponse;
 import com.assistente.inventario.model.CicloInventario;
@@ -16,6 +17,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -46,6 +48,13 @@ public class InventarioController {
       return ResponseEntity.ok(response);
     }
     return ResponseEntity.status(207).body(response);
+  }
+
+  // Anexa foto(s) a um ativo já cadastrado (ex.: os pedidos pela importação); sem IA
+  @PostMapping(value = "/ativos/{id}/fotos", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  public ResponseEntity<FotoAtivoResponse> anexarFotos(
+      @PathVariable Long id, @RequestParam("fotos") List<MultipartFile> fotos) throws IOException {
+    return ResponseEntity.ok(inventarioService.anexarFotos(id, fotos));
   }
 
   // Exporta o ciclo mais recente (mesmo ciclo que recebe as fotos novas)

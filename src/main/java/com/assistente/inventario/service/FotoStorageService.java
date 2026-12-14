@@ -99,6 +99,24 @@ public class FotoStorageService {
     return destino;
   }
 
+  // Nunca sobrescreve: se o nome já existe (ex.: foto do mesmo equipamento em outro ciclo), tenta
+  // "<nome> - CICLO n.ext" e depois "<nome> - CICLO n (2).ext", "(3)"...
+  public String resolverNomeLivre(String nome, Long cicloId) {
+    if (!Files.exists(diretorioDestino.resolve(nome))) {
+      return nome;
+    }
+    int ponto = nome.lastIndexOf('.');
+    String base = ponto > 0 ? nome.substring(0, ponto) : nome;
+    String extensao = ponto > 0 ? nome.substring(ponto) : "";
+    String comCiclo = cicloId != null ? base + " - CICLO " + cicloId : base;
+    String candidato = comCiclo + extensao;
+    int seq = 2;
+    while (Files.exists(diretorioDestino.resolve(candidato))) {
+      candidato = comCiclo + " (" + seq++ + ")" + extensao;
+    }
+    return candidato;
+  }
+
   public Path getDiretorioDestino() {
     return this.diretorioDestino;
   }

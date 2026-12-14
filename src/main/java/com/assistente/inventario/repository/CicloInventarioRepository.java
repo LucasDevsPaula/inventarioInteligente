@@ -10,4 +10,7 @@ import java.util.Optional;
 public interface CicloInventarioRepository extends JpaRepository<CicloInventario, Long> {
   // "Mais recente" = último criado (maior id)
   Optional<CicloInventario> findTopByOrderByIdDesc();
+
+  // Ciclo imediatamente anterior ao de id informado
+  Optional<CicloInventario> findTopByIdLessThanOrderByIdDesc(Long id);
 }
