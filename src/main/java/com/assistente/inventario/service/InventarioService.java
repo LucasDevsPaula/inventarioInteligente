@@ -26,6 +26,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -345,16 +346,21 @@ public class InventarioService {
         row.createCell(10).setCellValue("N/A");
         row.createCell(11)
             .setCellValue(ativo.getNumeroSerie() != null ? ativo.getNumeroSerie() : "");
-        row.createCell(12).setCellValue("NF 1");
-        row.createCell(13).setCellValue("NF 2");
+        row.createCell(12).setCellValue(ativo.getNotaFiscal() != null ? ativo.getNotaFiscal() : "");
+        row.createCell(13)
+            .setCellValue(ativo.getNotaFiscalSe() != null ? ativo.getNotaFiscalSe() : "");
         row.createCell(14).setCellValue(ativo.getMacAddress() != null ? ativo.getMacAddress() : "");
         row.createCell(15).setCellValue("SBCR");
         row.createCell(16).setCellValue(ativo.getStatus() != null ? ativo.getStatus() : "");
         row.createCell(17).setCellValue("PRAZO");
-        row.createCell(18).setCellValue("N/A");
+        row.createCell(18)
+            .setCellValue(
+                ativo.getRecebido() != null
+                    ? ativo.getRecebido().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                    : "");
         row.createCell(19).setCellValue("N/A");
         row.createCell(20).setCellValue("N/A");
-        row.createCell(21).setCellValue("N/A");
+        row.createCell(21).setCellValue(ativo.getObservacao() != null ? ativo.getObservacao() : "");
         row.createCell(22)
             .setCellValue(ativo.getLinhaCorporativa() != null ? ativo.getLinhaCorporativa() : "");
         row.createCell(23)

@@ -211,6 +211,9 @@ inventarioInteligente/
 | `mac_address` | VARCHAR(50) | |
 | `linha_corporativa` | VARCHAR(30) | Número da linha/chip corporativo |
 | `status` | VARCHAR(30) | Padrão `EM_USO` |
+| `nota_fiscal`, `nota_fiscal_se` | VARCHAR(50) | Números das notas fiscais, preenchidos pela importação |
+| `recebido` | DATE | Data de recebimento. Na importação aceita data do Excel, `yyyy-MM-dd`, `dd/MM/yyyy` e `MM/dd/yyyy` (se os dois últimos forem válidos, vale dia/mês); valor ilegível vira `ERRO` da linha |
+| `observacao` | VARCHAR(500) | Observação livre, preenchida pela importação |
 | `data_atualizacao` | TIMESTAMP | Atualizado a cada persistência |
 
 ### `registros_inventario`
@@ -265,7 +268,7 @@ Base: `http://localhost:8080/api/inventario`
 `GET /api/inventario/exportar-excel`: exporta o **ciclo mais recente**.
 
 - **Resposta `200 OK`:** arquivo `inventario_ciclo_{id}.xlsx` (`Content-Disposition: attachment`).
-- Gera uma linha por ativo **do ciclo**, com 24 colunas (a coluna SETOR vem do setor do ativo) (matrícula, nome, cargo, setor, equipamento, fabricante, service tag, IMEI, patrimônio, modelo, nº de série, MAC, status, linha corporativa, processador, entre outras). Colunas sem dado correspondente são preenchidas com `N/A` ou valores fixos do layout. A coluna OBSERVAÇÃO sai sempre com `N/A`.
+- Gera uma linha por ativo **do ciclo**, com 24 colunas (a coluna SETOR vem do setor do ativo) (matrícula, nome, cargo, setor, equipamento, fabricante, service tag, IMEI, patrimônio, modelo, nº de série, MAC, status, linha corporativa, processador, entre outras). Colunas sem dado correspondente são preenchidas com `N/A` ou valores fixos do layout. NOTA FISCAL, NOTA FISCAL SE, RECEBIDO (`dd/MM/yyyy`) e OBSERVAÇÃO saem com o valor do ativo, ou em branco quando não há.
 - Linhas de ativos vindos da importação ganham cor: **amarelo** = só as células que mudaram em relação ao ciclo anterior (`ALTERADO`: matrícula, nome e cargo do novo dono e/ou setor), **laranja** = a linha inteira de um item novo (`NOVO`). Os demais saem sem cor.
 - Para exportar um ciclo específico, use `GET /api/inventario/ciclos/{id}/exportar-excel`.
 
@@ -304,7 +307,7 @@ Base: `http://localhost:8080/api/colaboradores`. Identificação pela **matrícu
 | `cicloOrigemId` | número | Não | Ciclo com o qual comparar. Padrão: o ciclo imediatamente anterior ao destino |
 | `simular` | boolean | Não | `true` devolve o relatório sem gravar nada |
 
-A comparação é feita com o ciclo **imediatamente anterior** (maior id menor que o do destino) ou com o `cicloOrigemId`. Atenção: se o ciclo anterior foi preenchido sem fotos (ex.: uma importação anterior), tudo sai como "precisa de foto"; nesse caso informe o ciclo que tem as fotos. A linha é casada por patrimônio (sem zeros à esquerda), service tag, IMEI ou número de série. **Só matrícula (dono) e setor (local) exigem nova foto.** Diferenças nas demais colunas (status, fabricante, modelo, processador, IMEI, MAC, etc.) apenas atualizam o dado no ciclo novo, sem tirar a foto nem colorir a linha; elas aparecem em `ajustes`/`ajustesPorCampo`. Só conta como diferença célula preenchida e diferente; célula vazia (ou `N/A`, `-`, `S/N`) mantém o valor anterior. A comparação ignora acento, maiúsculas e espaços repetidos.
+A comparação é feita com o ciclo **imediatamente anterior** (maior id menor que o do destino) ou com o `cicloOrigemId`. Atenção: se o ciclo anterior foi preenchido sem fotos (ex.: uma importação anterior), tudo sai como "precisa de foto"; nesse caso informe o ciclo que tem as fotos. A linha é casada por patrimônio (sem zeros à esquerda), service tag, IMEI ou número de série. **Só matrícula (dono) e setor (local) exigem nova foto.** Diferenças nas demais colunas (status, nota fiscal, recebido, observação, fabricante, modelo, processador, IMEI, MAC, etc.) apenas atualizam o dado no ciclo novo, sem tirar a foto nem colorir a linha; elas aparecem em `ajustes`/`ajustesPorCampo`. Só conta como diferença célula preenchida e diferente; célula vazia (ou `N/A`, `-`, `S/N`) mantém o valor anterior. A comparação ignora acento, maiúsculas e espaços repetidos.
 
 | Situação | Resultado no ciclo novo | `status` / `precisaFoto` |
 |---|---|---|
@@ -490,7 +493,7 @@ Somente o teste de contexto (`InventarioApplicationTests`, `@SpringBootTest`) us
 ./mvnw test -Dspring.datasource.url=jdbc:postgresql://localhost:5432/inventario_teste
 ```
 
-Hoje são 57 testes (serviços com Mockito, controllers com `@WebMvcTest` e o teste de contexto).
+Hoje são 62 testes (serviços com Mockito, controllers com `@WebMvcTest` e o teste de contexto).
 
 ---
 

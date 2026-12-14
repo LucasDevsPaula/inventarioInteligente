@@ -19,6 +19,10 @@ import com.assistente.inventario.repository.SetorRepository;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.text.Normalizer;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -29,6 +33,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -58,8 +63,10 @@ public class ImportacaoPlanilhaService {
       List.of(
           "MATRÍCULA", "NOME", "CARGO", "SETOR", "EQUIPAMENTO", "FABRICANTE",
           "SERVICE TAG / S/N", "IMEI 1 CELULAR", "PATRIMÔNIO", "MODELO", "NÚMERO DE SÉRIE",
-          "MAC ADDRESS", "LINHA CORPORATIVA", "PROCESSADOR", "STATUS");
+          "MAC ADDRESS", "LINHA CORPORATIVA", "PROCESSADOR", "STATUS", "NOTA FISCAL",
+          "NOTA FISCAL SE", "RECEBIDO", "OBSERVAÇÃO");
 
+  private static final String COLUNA_RECEBIDO = "RECEBIDO";
   private static final int TAMANHO_PATRIMONIO = 6;
   private static final String STATUS_PADRAO = "EM_USO";
   private static final String TIPO_AR_CONDICIONADO = "AR_CONDICIONADO";
@@ -214,6 +221,7 @@ public class ImportacaoPlanilhaService {
       throw new IllegalArgumentException("Item novo repetido na planilha.");
     }
     ctx.chavesNovas.addAll(chaves);
+    LocalDate recebido = parseData(linha.get("RECEBIDO"));
     Setor setor = resolverSetor(linha.get("SETOR"), ctx.simular);
 
     Ativo ativo =
@@ -232,6 +240,10 @@ public class ImportacaoPlanilhaService {
             .linhaCorporativa(vazioParaNulo(linha.get("LINHA CORPORATIVA")))
             .processador(vazioParaNulo(linha.get("PROCESSADOR")))
             .status(normalizarStatus(linha.get("STATUS")))
+            .notaFiscal(textoOuNulo(linha.get("NOTA FISCAL")))
+            .notaFiscalSe(textoOuNulo(linha.get("NOTA FISCAL SE")))
+            .recebido(recebido)
+            .observacao(textoOuNulo(linha.get("OBSERVAÇÃO")))
             .temFoto(false)
             .origemImportacao("NOVO")
             .build();
@@ -265,6 +277,10 @@ public class ImportacaoPlanilhaService {
             .linhaCorporativa(origem.getLinhaCorporativa())
             .processador(origem.getProcessador())
             .status(origem.getStatus())
+            .notaFiscal(origem.getNotaFiscal())
+            .notaFiscalSe(origem.getNotaFiscalSe())
+            .recebido(origem.getRecebido())
+            .observacao(origem.getObservacao())
             .build();
 
     // Só conta como diferença célula preenchida e diferente; vazia mantém o valor anterior
@@ -335,6 +351,23 @@ public class ImportacaoPlanilhaService {
     if (mudou(linha.get("PROCESSADOR"), origem.getProcessador())) {
       novo.setProcessador(linha.get("PROCESSADOR"));
       ajustes.add(diff("PROCESSADOR", origem.getProcessador(), linha.get("PROCESSADOR")));
+    }
+    if (diferente(linha.get("NOTA FISCAL"), origem.getNotaFiscal())) {
+      novo.setNotaFiscal(linha.get("NOTA FISCAL"));
+      ajustes.add(diff("NOTA FISCAL", origem.getNotaFiscal(), linha.get("NOTA FISCAL")));
+    }
+    if (diferente(linha.get("NOTA FISCAL SE"), origem.getNotaFiscalSe())) {
+      novo.setNotaFiscalSe(linha.get("NOTA FISCAL SE"));
+      ajustes.add(diff("NOTA FISCAL SE", origem.getNotaFiscalSe(), linha.get("NOTA FISCAL SE")));
+    }
+    LocalDate recebido = parseData(linha.get("RECEBIDO"));
+    if (recebido != null && !recebido.equals(origem.getRecebido())) {
+      novo.setRecebido(recebido);
+      ajustes.add(diff("RECEBIDO", formatarData(origem.getRecebido()), formatarData(recebido)));
+    }
+    if (diferente(linha.get("OBSERVAÇÃO"), origem.getObservacao())) {
+      novo.setObservacao(linha.get("OBSERVAÇÃO"));
+      ajustes.add(diff("OBSERVAÇÃO", origem.getObservacao(), linha.get("OBSERVAÇÃO")));
     }
     if (!linha.get("STATUS").isEmpty()) {
       String status = normalizarStatus(linha.get("STATUS"));
@@ -517,6 +550,44 @@ public class ImportacaoPlanilhaService {
     return valor.trim().toUpperCase();
   }
 
+  // Texto da planilha ou nulo quando vazio/placeholder (N/A, -, ...)
+  private static String textoOuNulo(String valor) {
+    return comparavel(valor).isEmpty() ? null : valor.trim();
+  }
+
+  static String formatarData(LocalDate data) {
+    return data == null ? null : data.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+  }
+
+  // Aceita ISO (yyyy-MM-dd), dd/MM/yyyy e MM/dd/yyyy; se os dois últimos forem válidos, vale dd/MM
+  static LocalDate parseData(String valor) {
+    String v = valor == null ? "" : valor.trim();
+    if (comparavel(v).isEmpty()) {
+      return null;
+    }
+    if (v.matches("\\d{4}-\\d{2}-\\d{2}")) {
+      try {
+        return LocalDate.parse(v);
+      } catch (DateTimeParseException e) {
+        throw new IllegalArgumentException("RECEBIDO '" + v + "' não é uma data válida.");
+      }
+    }
+    LocalDate diaMes = tentarData(v, "d/M/uuuu");
+    LocalDate mesDia = tentarData(v, "M/d/uuuu");
+    if (diaMes != null) return diaMes;
+    if (mesDia != null) return mesDia;
+    throw new IllegalArgumentException("RECEBIDO '" + v + "' não é uma data válida.");
+  }
+
+  private static LocalDate tentarData(String valor, String padrao) {
+    try {
+      return LocalDate.parse(
+          valor, DateTimeFormatter.ofPattern(padrao).withResolverStyle(ResolverStyle.STRICT));
+    } catch (DateTimeParseException e) {
+      return null;
+    }
+  }
+
   private static String vazioParaNulo(String valor) {
     return valor == null || valor.isBlank() ? null : valor.trim();
   }
@@ -548,7 +619,16 @@ public class ImportacaoPlanilhaService {
         Map<String, String> valores = new HashMap<>();
         for (Map.Entry<String, Integer> col : colunas.entrySet()) {
           Cell cell = row.getCell(col.getValue());
-          valores.put(col.getKey(), cell == null ? "" : formato.formatCellValue(cell).trim());
+          String valor;
+          if (cell == null) {
+            valor = "";
+          } else if (col.getKey().equals(COLUNA_RECEBIDO) && cell.getCellType() == CellType.NUMERIC) {
+            // Data do Excel (número serial): vira ISO, independente do formato da célula
+            valor = cell.getLocalDateTimeCellValue().toLocalDate().toString();
+          } else {
+            valor = formato.formatCellValue(cell).trim();
+          }
+          valores.put(col.getKey(), valor);
         }
         if (valores.values().stream().allMatch(String::isEmpty)) continue;
         linhas.add(new LinhaLida(i + 1, valores));

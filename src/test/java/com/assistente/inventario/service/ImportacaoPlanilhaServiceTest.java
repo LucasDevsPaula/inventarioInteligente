@@ -43,7 +43,7 @@ class ImportacaoPlanilhaServiceTest {
 
   private static final String[] CAB = {
     "MATRÍCULA", "NOME", "SETOR", "EQUIPAMENTO", "SERVICE TAG / S/N", "PATRIMÔNIO", "STATUS",
-    "NÚMERO DE SÉRIE", "FABRICANTE"
+    "NÚMERO DE SÉRIE", "FABRICANTE", "NOTA FISCAL", "NOTA FISCAL SE", "RECEBIDO", "OBSERVAÇÃO"
   };
 
   @Mock private CicloInventarioRepository cicloRepository;
@@ -378,6 +378,75 @@ class ImportacaoPlanilhaServiceTest {
 
     assertThat(r.atualizados()).isEqualTo(1);
     assertThat(r.pendencias().get(0).camposAlterados()).containsExactly("SETOR: 'TI' → 'COA'");
+  }
+
+  @Test
+  void itemNovoGravaNotaFiscalRecebidoEObservacao() throws Exception {
+    when(ativoRepository.findByCicloId(1L)).thenReturn(List.of());
+
+    service.importar(
+        planilha(
+            linha("100", "Ana", "TI", "MONITOR", "SN9", "", "", "", "", "10204", "10204-1", "11/28/2025", "PC BAUMER")),
+        2L,
+        null,
+        false);
+
+    org.mockito.ArgumentCaptor<Ativo> captor = org.mockito.ArgumentCaptor.forClass(Ativo.class);
+    verify(ativoRepository).save(captor.capture());
+    Ativo salvo = captor.getValue();
+    assertThat(salvo.getNotaFiscal()).isEqualTo("10204");
+    assertThat(salvo.getNotaFiscalSe()).isEqualTo("10204-1");
+    assertThat(salvo.getRecebido()).isEqualTo(java.time.LocalDate.of(2025, 11, 28));
+    assertThat(salvo.getObservacao()).isEqualTo("PC BAUMER");
+  }
+
+  @Test
+  void notaFiscalERecebidoDiferentesSaoAjustesESemPedirFoto() throws Exception {
+    Ativo a = ativoOrigem(10L, "000123", "SN1", true);
+    a.setNotaFiscal("111");
+    when(ativoRepository.findByCicloId(1L)).thenReturn(List.of(a));
+
+    ImportacaoResponse r =
+        service.importar(
+            planilha(linha("100", "Ana", "TI", "NOTEBOOK", "SN1", "", "", "", "", "222", "", "2026-03-02", "")),
+            2L,
+            null,
+            false);
+
+    assertThat(r.inalterados()).isEqualTo(1);
+    assertThat(r.precisamFoto()).isZero();
+    assertThat(r.ajustesPorCampo()).containsEntry("NOTA FISCAL", 1).containsEntry("RECEBIDO", 1);
+    org.mockito.ArgumentCaptor<Ativo> captor = org.mockito.ArgumentCaptor.forClass(Ativo.class);
+    verify(ativoRepository).save(captor.capture());
+    assertThat(captor.getValue().getNotaFiscal()).isEqualTo("222");
+    assertThat(captor.getValue().getRecebido()).isEqualTo(java.time.LocalDate.of(2026, 3, 2));
+  }
+
+  @Test
+  void dataInvalidaGeraErroDeLinha() throws Exception {
+    when(ativoRepository.findByCicloId(1L)).thenReturn(List.of());
+
+    ImportacaoResponse r =
+        service.importar(
+            planilha(linha("100", "Ana", "TI", "MONITOR", "SN9", "", "", "", "", "", "", "ontem", "")),
+            2L,
+            null,
+            false);
+
+    assertThat(r.erros()).isEqualTo(1);
+    assertThat(r.pendencias().get(0).mensagem()).contains("RECEBIDO");
+  }
+
+  @Test
+  void parseDataAceitaFormatosDaPlanilha() {
+    assertThat(ImportacaoPlanilhaService.parseData("2026-03-02")).isEqualTo(java.time.LocalDate.of(2026, 3, 2));
+    assertThat(ImportacaoPlanilhaService.parseData("11/28/2025")).isEqualTo(java.time.LocalDate.of(2025, 11, 28));
+    assertThat(ImportacaoPlanilhaService.parseData("28/11/2025")).isEqualTo(java.time.LocalDate.of(2025, 11, 28));
+    assertThat(ImportacaoPlanilhaService.parseData("03/04/2025")).isEqualTo(java.time.LocalDate.of(2025, 4, 3));
+    assertThat(ImportacaoPlanilhaService.parseData("")).isNull();
+    assertThat(ImportacaoPlanilhaService.parseData("N/A")).isNull();
+    assertThatThrownBy(() -> ImportacaoPlanilhaService.parseData("31/02/2025"))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test

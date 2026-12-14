@@ -170,6 +170,29 @@ class InventarioServiceTest {
     }
   }
 
+  @Test
+  void exportarExcelTrazNotaFiscalRecebidoEObservacaoEDeixaVazioQuandoNulo() throws Exception {
+    Ativo cheio =
+        Ativo.builder().id(1L).tipoEquipamento(TipoEquipamento.OUTRO).notaFiscal("10204")
+            .notaFiscalSe("10204-1").recebido(java.time.LocalDate.of(2025, 11, 28))
+            .observacao("PC BAUMER").build();
+    Ativo vazio = Ativo.builder().id(2L).tipoEquipamento(TipoEquipamento.OUTRO).build();
+    when(ativoRepository.findByCicloId(4L)).thenReturn(List.of(cheio, vazio));
+
+    byte[] xlsx = service.exportarExcel(4L);
+
+    try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+      Sheet sheet = wb.getSheetAt(0);
+      assertThat(sheet.getRow(1).getCell(12).getStringCellValue()).isEqualTo("10204");
+      assertThat(sheet.getRow(1).getCell(13).getStringCellValue()).isEqualTo("10204-1");
+      assertThat(sheet.getRow(1).getCell(18).getStringCellValue()).isEqualTo("28/11/2025");
+      assertThat(sheet.getRow(1).getCell(21).getStringCellValue()).isEqualTo("PC BAUMER");
+      for (int col : new int[] {12, 13, 18, 21}) {
+        assertThat(sheet.getRow(2).getCell(col).getStringCellValue()).isEmpty();
+      }
+    }
+  }
+
   private void stubCicloEIa() throws Exception {
     when(cicloInventarioRepository.findTopByOrderByIdDesc()).thenReturn(Optional.of(ciclo2));
     when(colaboradorRepository.findByMatricula("100")).thenReturn(Optional.of(ana));
