@@ -27,8 +27,10 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -232,6 +234,21 @@ public class InventarioService {
     return new ProcessarLoteResponse(total, sucesso, falha, resultados);
   }
 
+  // Colunas da planilha afetadas por cada campo alterado na importação
+  private static Set<Integer> colunasAlteradas(String campos) {
+    Set<Integer> colunas = new HashSet<>();
+    if (campos == null) return colunas;
+    for (String campo : campos.split(",")) {
+      switch (campo.trim()) {
+        case "MATRÍCULA" -> colunas.addAll(List.of(0, 1, 2)); // matrícula, nome e cargo do dono
+        case "SETOR" -> colunas.add(3);
+        case "STATUS" -> colunas.add(16);
+        default -> {}
+      }
+    }
+    return colunas;
+  }
+
   public byte[] exportarExcel(Long cicloId) throws IOException {
     List<Ativo> ativos = ativoRepository.findByCicloId(cicloId);
 
@@ -246,6 +263,14 @@ public class InventarioService {
       headerStyle.setFont(font);
       headerStyle.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());
       headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+
+      // Destaque da importação: amarelo = alterado, laranja = novo
+      CellStyle alteradoStyle = workbook.createCellStyle();
+      alteradoStyle.setFillForegroundColor(IndexedColors.YELLOW.getIndex());
+      alteradoStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+      CellStyle novoStyle = workbook.createCellStyle();
+      novoStyle.setFillForegroundColor(IndexedColors.LIGHT_ORANGE.getIndex());
+      novoStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
 
       CellStyle wrapStyle = workbook.createCellStyle();
       wrapStyle.setWrapText(true);
@@ -334,6 +359,20 @@ public class InventarioService {
             .setCellValue(ativo.getLinhaCorporativa() != null ? ativo.getLinhaCorporativa() : "");
         row.createCell(23)
             .setCellValue(ativo.getProcessador() != null ? ativo.getProcessador() : "");
+
+        if ("NOVO".equals(ativo.getOrigemImportacao())) {
+          for (Cell cell : row) {
+            cell.setCellStyle(novoStyle);
+          }
+        } else if ("ALTERADO".equals(ativo.getOrigemImportacao())) {
+          // Só as colunas que mudaram (rastreabilidade); sem detalhe, pinta a linha toda
+          Set<Integer> colunasAlteradas = colunasAlteradas(ativo.getCamposAlteradosImportacao());
+          for (Cell cell : row) {
+            if (colunasAlteradas.isEmpty() || colunasAlteradas.contains(cell.getColumnIndex())) {
+              cell.setCellStyle(alteradoStyle);
+            }
+          }
+        }
       }
 
       for (int i = 0; i < colunas.length; i++) {

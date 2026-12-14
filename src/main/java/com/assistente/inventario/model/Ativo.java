@@ -73,6 +73,14 @@ public class Ativo {
   @Column(name = "tem_foto")
   private Boolean temFoto;
 
+  // Como o ativo entrou pela importação: ALTERADO ou NOVO (nulo = sem destaque na exportação)
+  @Column(name = "origem_importacao", length = 20)
+  private String origemImportacao;
+
+  // Colunas que mudaram na importação (ALTERADO), separadas por vírgula: MATRICULA,SETOR,STATUS
+  @Column(name = "campos_alterados_importacao", length = 100)
+  private String camposAlteradosImportacao;
+
   @OneToMany(mappedBy = "ativo", cascade = CascadeType.ALL, orphanRemoval = true)
   private List<RegistroInventario> fotos;
 

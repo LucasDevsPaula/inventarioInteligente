@@ -21,6 +21,7 @@ API REST em **Spring Boot** para cadastro de ativos de TI (notebooks, celulares,
 ## Funcionalidades
 
 - **Ciclos de inventário**: cada ciclo é uma base própria de ativos (`ativos.ciclo_id`). O ciclo 1 foi criado na migração com os ativos já existentes; novos ciclos nascem vazios. Ver [Ciclos de inventário](#ciclos-de-inventário).
+- **Importação de planilha por ciclo**: cria a base de um ciclo novo comparando a planilha com o ciclo anterior. Só o que é novo, mudou ou estava sem foto fica com `tem_foto=false` (precisa de foto); o que continua igual é copiado com as fotos. Ver [Importação](#6-importar-planilha-em-um-ciclo-novo).
 - **Cadastro de item com foto(s)**: envia uma ou mais fotos de um ativo, a IA extrai os dados e o ativo é salvo no banco, no **ciclo mais recente**. Sem nenhum ciclo cadastrado, retorna `400`.
 - **Flag `tem_foto`**: cada ativo indica se já tem foto. Permite listar os ativos sem foto de um ciclo.
 - **Identificação automática do tipo**: se o tipo do equipamento não for informado, a IA o identifica a partir da imagem. Valores desconhecidos caem em `OUTRO`.
@@ -44,6 +45,7 @@ Um **ciclo** é um período de inventário (ex.: "Ciclo 1", "Ciclo 2"). Cada cic
 - **Ciclo 1:** criado automaticamente na primeira subida com a migração (`CicloInicialInicializador`), com todos os ativos que já existiam. O nome vem de `app.ciclo-inicial.nome` (padrão `Ciclo 1`). A rotina é idempotente: não cria outro ciclo se já houver algum.
 - **Ciclo novo:** nasce vazio. Os ativos entram pelo fluxo de fotos, que sempre usa o **ciclo mais recente**.
 - **Exportação:** cada ciclo tem a sua própria planilha, com os ativos somente daquele ciclo.
+- **Importação:** o ciclo novo também pode ser preenchido por planilha (`POST /api/inventario/importacao`), comparando com o ciclo imediatamente anterior.
 - **Fotos:** ficam no ativo (`registros_inventario.ativo_id`), então acompanham o ciclo de cada ativo.
 - **Mesmo equipamento em dois ciclos:** são duas linhas em `ativos`, uma por ciclo. Comparar um ciclo com outro depende de casar por patrimônio, service tag ou IMEI.
 
@@ -128,10 +130,12 @@ inventarioInteligente/
     │   │   ├── controller/
     │   │   │   ├── InventarioController.java     # Itens, lotes, exportação do ciclo mais recente, fotos
     │   │   │   ├── CicloInventarioController.java # Ciclos e ativos por ciclo
+    │   │   │   ├── ImportacaoController.java     # Importação de planilha e modelo
     │   │   │   └── ColaboradorController.java    # CRUD de colaboradores
     │   │   ├── service/
     │   │   │   ├── InventarioService.java        # Regras de negócio do cadastro e exportação
     │   │   │   ├── CicloInventarioService.java   # Criação e consulta de ciclos
+    │   │   │   ├── ImportacaoPlanilhaService.java # Importação comparando com o ciclo anterior
     │   │   │   ├── CicloInicialInicializador.java # Migração do ciclo 1 e tem_foto (ApplicationRunner)
     │   │   │   ├── ColaboradorService.java
     │   │   │   ├── GeminiVisionService.java      # Integração com a IA
@@ -195,6 +199,8 @@ inventarioInteligente/
 | `ciclo_id` | BIGINT | FK → `ciclos_inventario`. Ciclo ao qual a linha pertence. Nulo só durante a migração do ciclo 1 |
 | `colaborador_id` | BIGINT | FK → `colaboradores` |
 | `setor_id` | BIGINT | FK → `setores`. Setor (local) do ativo, independente do setor do colaborador |
+| `origem_importacao` | VARCHAR(20) | `ALTERADO` ou `NOVO` quando o ativo veio da importação com diferença ou como item novo; nulo nos demais. Define a cor da linha na exportação |
+| `campos_alterados_importacao` | VARCHAR(100) | Quando `ALTERADO`, as colunas que mudaram (`MATRÍCULA`, `SETOR`), separadas por vírgula; define quais células são pintadas |
 | `tem_foto` | BOOLEAN | Indica se o ativo já tem foto. Ativos antigos são preenchidos na migração |
 | `tipo_equipamento` | VARCHAR(50) | Enum `TipoEquipamento`, obrigatório |
 | `fabricante`, `modelo`, `processador` | VARCHAR | |
@@ -260,6 +266,7 @@ Base: `http://localhost:8080/api/inventario`
 
 - **Resposta `200 OK`:** arquivo `inventario_ciclo_{id}.xlsx` (`Content-Disposition: attachment`).
 - Gera uma linha por ativo **do ciclo**, com 24 colunas (a coluna SETOR vem do setor do ativo) (matrícula, nome, cargo, setor, equipamento, fabricante, service tag, IMEI, patrimônio, modelo, nº de série, MAC, status, linha corporativa, processador, entre outras). Colunas sem dado correspondente são preenchidas com `N/A` ou valores fixos do layout. A coluna OBSERVAÇÃO sai sempre com `N/A`.
+- Linhas de ativos vindos da importação ganham cor: **amarelo** = só as células que mudaram em relação ao ciclo anterior (`ALTERADO`: matrícula, nome e cargo do novo dono e/ou setor), **laranja** = a linha inteira de um item novo (`NOVO`). Os demais saem sem cor.
 - Para exportar um ciclo específico, use `GET /api/inventario/ciclos/{id}/exportar-excel`.
 
 ### 4. Ciclos de inventário
@@ -287,7 +294,32 @@ Base: `http://localhost:8080/api/colaboradores`. Identificação pela **matrícu
 
 - Para excluir um colaborador com ativos, reatribua ou remova os ativos antes.
 
-### 6. Visualizar foto
+### 6. Importar planilha em um ciclo novo
+`POST /api/inventario/importacao` (`multipart/form-data`)
+
+| Campo | Tipo | Obrigatório | Descrição |
+|---|---|---|---|
+| `arquivo` | `.xlsx`/`.xls` | Sim | Planilha com os mesmos cabeçalhos da exportação (`GET /api/inventario/importacao/modelo` baixa um modelo) |
+| `cicloId` | número | Sim | Ciclo de **destino**, que deve estar vazio (`409` se já tiver ativos) |
+| `cicloOrigemId` | número | Não | Ciclo com o qual comparar. Padrão: o ciclo imediatamente anterior ao destino |
+| `simular` | boolean | Não | `true` devolve o relatório sem gravar nada |
+
+A comparação é feita com o ciclo **imediatamente anterior** (maior id menor que o do destino) ou com o `cicloOrigemId`. Atenção: se o ciclo anterior foi preenchido sem fotos (ex.: uma importação anterior), tudo sai como "precisa de foto"; nesse caso informe o ciclo que tem as fotos. A linha é casada por patrimônio (sem zeros à esquerda), service tag, IMEI ou número de série. **Só matrícula (dono) e setor (local) exigem nova foto.** Diferenças nas demais colunas (status, fabricante, modelo, processador, IMEI, MAC, etc.) apenas atualizam o dado no ciclo novo, sem tirar a foto nem colorir a linha; elas aparecem em `ajustes`/`ajustesPorCampo`. Só conta como diferença célula preenchida e diferente; célula vazia (ou `N/A`, `-`, `S/N`) mantém o valor anterior. A comparação ignora acento, maiúsculas e espaços repetidos.
+
+| Situação | Resultado no ciclo novo | `status` / `precisaFoto` |
+|---|---|---|
+| Sem correspondência (item novo) | Criado com `tem_foto=false` | `CRIADO` / sim |
+| Existe, sem foto no ciclo anterior | Copiado com `tem_foto=false` | `SEM_FOTO_ANTERIOR` / sim |
+| Existe, com mudança de **matrícula ou setor** na planilha | Copiado com as diferenças e `tem_foto=false` | `ATUALIZADO` / sim (`camposAlterados`) |
+| Existe, igual e com foto | Copiado com `tem_foto=true` e com os registros de foto (mesmos arquivos em disco) | `INALTERADO` / não |
+| No ciclo anterior, ausente da planilha | Não é copiado | lista `naoEncontradosNaPlanilha` |
+
+- **Erros por linha** (`ERRO`, sem interromper as demais): matrícula inexistente (a importação nunca cria colaborador), nome divergente da matrícula, tipo não reconhecido, mais de um ativo do ciclo anterior coincidindo, item repetido na planilha.
+- **Resposta:** `ImportacaoResponse` com o ciclo de origem usado (`cicloOrigemId`, `cicloOrigemNome`), um `aviso` quando a origem parece errada, contadores (`criados`, `atualizados`, `semFotoAnterior`, `inalterados`, `precisamFoto`, `erros`), `diferencasPorCampo` (quantas linhas mudaram matrícula ou setor), `dadosAjustados` e `ajustesPorCampo` (outras colunas atualizadas sem exigir foto), `pendencias` (só as linhas que pedem atenção, sem as `INALTERADO`; `camposAlterados` mostra `CAMPO: 'valor antigo' → 'valor da planilha'`) e `naoEncontradosNaPlanilha`.
+- Os identificadores únicos são patrimônio, service tag/S/N, IMEI e número de série: qualquer um deles casa a linha com o ciclo anterior. Só o item novo **sem nenhum** deles recebe o service tag `EQUIPAMENTO_SEM_ID_n`.
+- Depois, `GET /api/inventario/ciclos/{id}/ativos?temFoto=false` lista o que falta fotografar.
+
+### 7. Visualizar foto
 `GET /api/inventario/fotos/{nomeArquivo}`
 
 - **Parâmetro de caminho:** `nomeArquivo`, o nome final da foto (ex.: `NOTEBOOK - 123456 - 4VP7TY3.jpg`).
@@ -328,6 +360,18 @@ Base: `http://localhost:8080/api/colaboradores`. Identificação pela **matrícu
 | `processarItem(CadastroItemRequest)` | Fluxo completo de cadastro no ciclo mais recente: IA, tipo, colaborador, ativo, fotos, `tem_foto` e registros. Transacional. |
 | `processarLote(CadastroLoteRequest)` | Chama `processarItem` para cada foto, isolando falhas e contabilizando totais. |
 | `exportarExcel(Long cicloId)` | Monta a planilha dos ativos do ciclo com Apache POI. |
+
+### Controller: `ImportacaoController`
+| Método | Rota | Descrição |
+|---|---|---|
+| `importar` | `POST /api/inventario/importacao` | Importa a planilha em um ciclo vazio (`simular` opcional). |
+| `modelo` | `GET /api/inventario/importacao/modelo` | Baixa a planilha modelo. |
+
+### Service: `ImportacaoPlanilhaService`
+| Método | Descrição |
+|---|---|
+| `importar(arquivo, cicloId, simular)` | Lê a planilha, compara cada linha com o ciclo anterior e cria os ativos do ciclo novo conforme a tabela da seção 6. Transacional. |
+| `gerarModelo()` | Planilha vazia só com os cabeçalhos. |
 
 ### Service: `CicloInventarioService`
 | Método | Descrição |
@@ -370,7 +414,7 @@ Roda na subida da aplicação. Se não houver nenhum ciclo, cria o ciclo inicial
 |---|---|
 | `AtivoRepository` | `existsByColaboradorId`, `findByPatrimonio`, `findByServiceTagSerialIgnoreCase`, `findByImei1`, `findByColaboradorMatricula`, `findByTipoEquipamento`, `findByCicloId`, `findByTemFotoIsNull`, `buscarExistentes(cicloId, patrimonio, serviceTag, imei1)` (`@Query`, restrito ao ciclo, retorna todas as linhas que coincidam). |
 | `ColaboradorRepository` | `findByMatricula`, `existsByMatricula`, `findByNomeContainingIgnoreCase`, `findBySetorIgnoreCase`, `findByNomeIgnoreCase`. |
-| `CicloInventarioRepository` | `findTopByOrderByIdDesc` (ciclo mais recente). |
+| `CicloInventarioRepository` | `findTopByOrderByIdDesc` (ciclo mais recente), `findTopByIdLessThanOrderByIdDesc` (ciclo anterior a um id). |
 | `SetorRepository` | `findByNomeIgnoreCase`. |
 | `RegistroInventarioRepository` | `findByAtivoIdOrderByCriadoEmDesc`, `findTop50ByOrderByCriadoEmDesc`, `findAtivoIdsComRegistro` (usado na migração de `tem_foto`). |
 
@@ -446,7 +490,7 @@ Somente o teste de contexto (`InventarioApplicationTests`, `@SpringBootTest`) us
 ./mvnw test -Dspring.datasource.url=jdbc:postgresql://localhost:5432/inventario_teste
 ```
 
-Hoje são 35 testes (serviços com Mockito, controllers com `@WebMvcTest` e o teste de contexto).
+Hoje são 57 testes (serviços com Mockito, controllers com `@WebMvcTest` e o teste de contexto).
 
 ---
 
@@ -467,7 +511,7 @@ Hoje são 35 testes (serviços com Mockito, controllers com `@WebMvcTest` e o te
 - **Pendências:**
   - Não há migrations versionadas (Flyway/Liquibase). Com `ddl-auto: update`, o backfill acima é manual, e as constraints de enum precisam de ajuste manual (ver a seção de modelo de dados).
   - `localizacao` em `registros_inventario` ainda não é usada.
-  - Não existe importação de planilha de ativos. Se precisar, ela foi removida do código e está no histórico do git (commits `6d6d137`, `cad53b7`).
+  - A importação é só para ciclo novo. Edição individual (`PATCH` de ativo) e em lote, e anexar foto a um ativo existente sem IA, ainda não foram implementados.
   - Anexar foto a um ativo existente pelo id (sem depender da IA) ainda não foi implementado.
 
 ## Tecnologias

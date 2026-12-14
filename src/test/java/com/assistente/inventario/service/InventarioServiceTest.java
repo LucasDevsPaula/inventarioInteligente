@@ -24,6 +24,8 @@ import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeEach;
@@ -137,6 +139,34 @@ class InventarioServiceTest {
       Sheet sheet = wb.getSheetAt(0);
       // 1 linha de cabeçalho + 2 ativos do ciclo
       assertThat(sheet.getLastRowNum()).isEqualTo(2);
+    }
+  }
+
+  @Test
+  void exportarExcelPintaAlteradosDeAmareloENovosDeLaranja() throws Exception {
+    Ativo alterado = Ativo.builder().id(1L).tipoEquipamento(TipoEquipamento.OUTRO).origemImportacao("ALTERADO").camposAlteradosImportacao("SETOR,STATUS").build();
+    Ativo novo = Ativo.builder().id(2L).tipoEquipamento(TipoEquipamento.OUTRO).origemImportacao("NOVO").build();
+    Ativo comum = Ativo.builder().id(3L).tipoEquipamento(TipoEquipamento.OUTRO).build();
+    when(ativoRepository.findByCicloId(4L)).thenReturn(List.of(alterado, novo, comum));
+
+    byte[] xlsx = service.exportarExcel(4L);
+
+    try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsx))) {
+      Sheet sheet = wb.getSheetAt(0);
+      // ALTERADO: só SETOR (3) e STATUS (16) em amarelo
+      assertThat(sheet.getRow(1).getCell(3).getCellStyle().getFillForegroundColor())
+          .isEqualTo(IndexedColors.YELLOW.getIndex());
+      assertThat(sheet.getRow(1).getCell(16).getCellStyle().getFillForegroundColor())
+          .isEqualTo(IndexedColors.YELLOW.getIndex());
+      assertThat(sheet.getRow(1).getCell(0).getCellStyle().getFillPattern())
+          .isEqualTo(FillPatternType.NO_FILL);
+      // NOVO: linha inteira laranja
+      for (int col : new int[] {0, 23}) {
+        assertThat(sheet.getRow(2).getCell(col).getCellStyle().getFillForegroundColor())
+            .isEqualTo(IndexedColors.LIGHT_ORANGE.getIndex());
+        assertThat(sheet.getRow(3).getCell(col).getCellStyle().getFillPattern())
+            .isEqualTo(FillPatternType.NO_FILL);
+      }
     }
   }
 
